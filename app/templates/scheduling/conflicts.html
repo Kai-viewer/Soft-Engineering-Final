@@ -1,0 +1,31 @@
+{% extends "scheduling/layout.html" %}
+{% block heading %}衝突清單{% endblock %}
+{% macro course_cell(course, info) %}
+  <a href="/scheduling/courses/{{ course.id }}/edit">{{ course.title }}</a>
+  <div>{{ course.starts_at|local_time }} 至 {{ course.ends_at|local_time }}</div>
+  <div>{{ info[0] }} · {{ info[1] }} {{ info[2] }} · {{ statuses[course.status] }}</div>
+{% endmacro %}
+{% block schedule_content %}
+<p>同一間教室或同一位教師的重疊時段。清單包含待確認及已確認的課程。</p>
+{% if pairs %}
+  <div class="schedule-scroll" role="region" aria-label="衝突課程清單" tabindex="0">
+    <table class="schedule-table">
+      <thead><tr><th scope="col">衝突原因</th><th scope="col">課程</th><th scope="col">重疊課程</th></tr></thead>
+      <tbody>
+        {% for first, second in pairs %}
+          <tr>
+            <th scope="row" class="schedule-conflict">
+              {% if first.room_id == second.room_id %}<div>同一教室</div>{% endif %}
+              {% if first.teacher_id == second.teacher_id %}<div>同一教師</div>{% endif %}
+            </th>
+            <td>{{ course_cell(first, details[first.id]) }}</td>
+            <td>{{ course_cell(second, details[second.id]) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="schedule-empty">目前沒有時段衝突。</p>
+{% endif %}
+{% endblock %}
