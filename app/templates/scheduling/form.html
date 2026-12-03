@@ -1,0 +1,63 @@
+{% extends "scheduling/layout.html" %}
+{% block heading %}{{ '編輯課程' if course else '新增課程' }}{% endblock %}
+{% block schedule_content %}
+  <p>日期與時間使用台北時間。{% if user.role == 'teacher' %}新增或調整後，課程會列為待確認。{% endif %}</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/scheduling/courses{% if course %}/{{ course.id }}{% endif %}" class="panel schedule-form">
+    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+    <label for="course-title">課程名稱</label>
+    <input id="course-title" name="title" maxlength="150" value="{{ fields.title }}" required>
+    <div class="schedule-form-row">
+      <div>
+        <label for="starts-at">開課日期與時間</label>
+        <input id="starts-at" type="datetime-local" name="starts_at" value="{{ fields.starts_at }}" step="1" required>
+      </div>
+      <div>
+        <label for="ends-at">下課日期與時間</label>
+        <input id="ends-at" type="datetime-local" name="ends_at" value="{{ fields.ends_at }}" step="1" required>
+      </div>
+    </div>
+    <label for="room-id">{{ '教室' if user.role == 'admin' else '希望使用的教室' }}</label>
+    <select id="room-id" name="room_id" required>
+      <option value="">選擇教室</option>
+      {% for room in rooms %}
+        <option value="{{ room.id }}"{% if fields.room_id == room.id|string %} selected{% endif %}>{{ room.code }} {{ room.name }}{{ '（已停用）' if not room.active else '' }}</option>
+      {% endfor %}
+    </select>
+    {% if user.role == 'admin' %}
+      <div class="schedule-form-row">
+        <div>
+          <label for="teacher-id">指派教師</label>
+          <select id="teacher-id" name="teacher_id" required>
+            <option value="">選擇教師</option>
+            {% for teacher in teachers %}
+              <option value="{{ teacher.id }}"{% if fields.teacher_id == teacher.id|string %} selected{% endif %}>{{ teacher.display_name }} · {{ teacher.email }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="course-status">排課狀態</label>
+          <select id="course-status" name="status">
+            {% for key, status in statuses.items() %}
+              <option value="{{ key }}"{% if fields.status == key %} selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    {% endif %}
+    <div class="schedule-actions">
+      <button type="submit">儲存課程</button>
+      <a class="secondary" href="/scheduling/courses">取消</a>
+    </div>
+  </form>
+  {% if course %}
+    <details class="schedule-delete">
+      <summary>刪除課程</summary>
+      <form method="post" action="/scheduling/courses/{{ course.id }}/delete">
+        <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+        <p>確定刪除「{{ course.title }}」？</p>
+        <button type="submit">確認刪除</button>
+      </form>
+    </details>
+  {% endif %}
+{% endblock %}

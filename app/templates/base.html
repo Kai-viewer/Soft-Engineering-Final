@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{% block title %}首頁{% endblock %}｜管院空間管理</title>
   <link rel="stylesheet" href="{{ url_for('static', path='site.css') }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <a class="skip" href="#content">跳至主要內容</a>
@@ -12,6 +13,7 @@
   <header class="bar">
     <div class="shell header">
       <a class="brand" href="/">管院空間管理</a>
+      <nav aria-label="主要功能"><a href="/scheduling">課程排課</a></nav>
       {% if user %}
         <form action="/logout" method="post" class="account">
           <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">

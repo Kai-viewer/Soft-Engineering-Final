@@ -1,0 +1,29 @@
+{% extends "scheduling/layout.html" %}
+{% block heading %}{{ '所有課程' if user.role == 'admin' else '我的課程' }}{% endblock %}
+{% block schedule_content %}
+<div class="schedule-toolbar">
+  <p>{{ rows|length }} 筆課程 · 台北時間</p>
+  <a class="schedule-primary" href="/scheduling/courses/new">新增課程</a>
+</div>
+{% if rows %}
+  <div class="schedule-scroll" role="region" aria-label="課程清單" tabindex="0">
+    <table class="schedule-table">
+      <thead><tr><th scope="col">課程</th><th scope="col">開課與下課</th><th scope="col">教室</th>{% if user.role == 'admin' %}<th scope="col">教師</th>{% endif %}<th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
+      <tbody>
+        {% for course, teacher, code, room in rows %}
+          <tr>
+            <th scope="row">{{ course.title }}</th>
+            <td>{{ course.starts_at|local_time }}<br>{{ course.ends_at|local_time }}</td>
+            <td>{{ code }} {{ room }}</td>
+            {% if user.role == 'admin' %}<td>{{ teacher }}</td>{% endif %}
+            <td>{{ statuses[course.status] }}</td>
+            <td><a href="/scheduling/courses/{{ course.id }}/edit" aria-label="編輯 {{ course.title }}">編輯</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="schedule-empty">目前沒有課程。</p>
+{% endif %}
+{% endblock %}

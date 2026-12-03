@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}課程排課{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', path='scheduling.css') }}">
+{% endblock %}
+{% block content %}
+<div class="schedule">
+  <h1>{% block heading %}課程排課{% endblock %}</h1>
+  <nav class="schedule-nav" aria-label="排課功能">
+    <a href="/scheduling"{% if request.url.path == '/scheduling' %} aria-current="page"{% endif %}>課程週曆</a>
+    {% if user.role in ('admin', 'teacher') %}
+      <a href="/scheduling/courses"{% if request.url.path == '/scheduling/courses' %} aria-current="page"{% endif %}>{{ '所有課程' if user.role == 'admin' else '我的課程' }}</a>
+    {% endif %}
+    {% if user.role == 'admin' %}
+      <a href="/scheduling/conflicts"{% if request.url.path == '/scheduling/conflicts' %} aria-current="page"{% endif %}>衝突清單</a>
+    {% endif %}
+  </nav>
+  {% block schedule_content %}{% endblock %}
+</div>
+{% endblock %}
