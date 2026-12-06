@@ -1,0 +1,25 @@
+<nav class="booking-nav" aria-label="借用功能導覽">
+    <a
+        href="/bookings"
+        {% if active_tab == 'week' %}aria-current="page"{% endif %}
+    >
+        教室借用週曆
+    </a>
+    <a
+        href="/bookings/mine"
+        {% if active_tab == 'mine' %}aria-current="page"{% endif %}
+    >
+        我的借用紀錄
+    </a>
+    {% if user and user.role == 'admin' %}
+    <a
+        href="/bookings/admin"
+        {% if active_tab == 'admin' %}aria-current="page"{% endif %}
+    >
+        管理員審核與紀錄
+        {% if pending_count %}
+        <span class="nav-badge">{{ pending_count }}</span>
+        {% endif %}
+    </a>
+    {% endif %}
+</nav>

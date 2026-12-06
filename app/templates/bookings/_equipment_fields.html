@@ -1,0 +1,58 @@
+<div class="equipment-qty-list" data-equipment-availability-root data-today="{{ today }}">
+    {% for equipment in equipment_list %}
+        {% if equipment.code == key_code %}
+        <div class="equipment-item-row">
+            <input
+                type="checkbox"
+                id="eq-check-{{ equipment.id }}"
+                class="equipment-check"
+                checked
+                disabled
+                aria-label="{{ equipment.name }}（預設必借）"
+            >
+            <label for="eq-check-{{ equipment.id }}" class="equipment-name">
+                {{ equipment.name }}
+            </label>
+            <span class="equipment-times" aria-hidden="true">×</span>
+            <span class="equipment-qty-value" aria-label="{{ equipment.name }} 數量">1</span>
+            <input type="hidden" name="qty_{{ equipment.id }}" value="1">
+        </div>
+        {% else %}
+        {% set initial_qty = submitted_quantities.get(equipment.id, 0) if submitted_quantities else 0 %}
+        <div
+            class="equipment-item-row"
+            data-equipment-id="{{ equipment.id }}"
+            data-total="{{ equipment.total_quantity }}"
+            data-remaining="{{ equipment.total_quantity }}"
+        >
+            <input
+                type="checkbox"
+                id="eq-check-{{ equipment.id }}"
+                name="equipment_ids"
+                value="{{ equipment.id }}"
+                class="equipment-check"
+                data-qty-check
+                {% if initial_qty > 0 %}checked{% endif %}
+            >
+            <label for="eq-check-{{ equipment.id }}" class="equipment-name">
+                {{ equipment.name }}
+            </label>
+            <span class="equipment-times" aria-hidden="true">×</span>
+            <input
+                type="number"
+                name="qty_{{ equipment.id }}"
+                min="0"
+                max="{{ equipment.total_quantity }}"
+                value="{{ initial_qty }}"
+                class="equipment-qty-input"
+                data-qty-input
+                title="最多借用 {{ equipment.total_quantity }} 個"
+                aria-label="{{ equipment.name }} 借用數量"
+            >
+            <span class="equipment-row-warning" data-row-warning hidden></span>
+        </div>
+        {% endif %}
+    {% else %}
+    <p class="empty-equipment">目前沒有可選擇的設備。</p>
+    {% endfor %}
+</div>

@@ -1,0 +1,397 @@
+{% extends "bookings/layout.html" %}
+{% from "bookings/_macros.html" import short_date %}
+{% block booking_head %}<script defer src="{{ url_for('static', path='booking.js') }}?v=booking-date-weekday-3"></script>{% endblock %}
+{% block title %}教室借用｜{{ room.code }}{% endblock %}
+
+{% block booking_content %}
+<div class="booking-page booking-calendar">
+
+
+    <div class="booking-header">
+        <div>
+            <h1>教室借用</h1>
+            <p class="booking-subtitle">
+                <span class="room-badge">{{ room.code }}</span>
+                <span>{{ room.name }}（{{ room.floor }}F · 容納 {{ room.capacity }} 人）</span>
+            </p>
+            {% if is_admin %}
+            <p class="booking-subtitle">管理員可點選日曆區塊查看申請詳情。</p>
+            {% endif %}
+        </div>
+
+        <div class="booking-header-actions">
+            <a href="/bookings/mine" class="booking-btn-secondary">
+                我的借用紀錄
+            </a>
+            <button
+                type="button"
+                class="booking-btn-primary"
+                data-open-booking-modal
+            >
+                我要借用
+            </button>
+        </div>
+    </div>
+
+    {% if submitted %}
+    <div class="booking-alert" role="status">
+        {% if auto_approved %}
+            借用登記已直接通過，可直接進行領用作業。
+        {% else %}
+            申請已送出，請等待管理員審核。
+        {% endif %}
+    </div>
+    {% endif %}
+
+
+    <div class="booking-toolbar-card">
+        <div class="toolbar-filters">
+            <div class="toolbar-field toolbar-field--room">
+                <label for="room-select">選擇教室</label>
+                <select
+                    id="room-select"
+                    onchange="if (this.value) window.location.href='/bookings/' + this.value + '?week={{ week_start }}';"
+                >
+                    {% for item in rooms %}
+                    <option
+                        value="{{ item.id }}"
+                        {% if item.id == room.id %}selected{% endif %}
+                    >
+                        {{ item.code }}｜{{ item.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <form method="get" class="toolbar-field toolbar-field--date">
+                <label for="week-date">跳轉日期</label>
+                <div class="week-date-picker">
+                    <input
+                        type="text"
+                        id="week-date-display"
+                        value="{{ short_date(week_start) }}"
+                        readonly
+                        tabindex="-1"
+                        aria-hidden="true"
+                    >
+                    <input
+                        type="date"
+                        id="week-date"
+                        name="week"
+                        value="{{ week_start }}"
+                        aria-label="跳轉日期"
+                        required
+                    >
+                </div>
+                <button type="submit" class="week-nav-btn">前往</button>
+            </form>
+        </div>
+
+        <div class="toolbar-week">
+            <div class="week-range-group">
+                <span class="week-date-range">
+                    {{ short_date(week_start) }} ～ {{ short_date(week_end) }}
+                </span>
+                <span class="week-timezone-note">台北時間 · 開放 08:00–17:00</span>
+            </div>
+
+            <div class="week-nav-group">
+                <a href="?week={{ previous_week }}" class="week-nav-btn">上一週</a>
+                <a href="?week={{ current_week }}" class="week-nav-btn">本週</a>
+                <a href="?week={{ next_week }}" class="week-nav-btn">下一週</a>
+            </div>
+        </div>
+    </div>
+
+
+    <div class="calendar-card">
+        <div class="calendar-card-bar">
+            <div class="calendar-legend" aria-label="狀態圖例">
+                <span class="legend-item">
+                    <i class="legend-dot pending-dot"></i>
+                    審核中
+                </span>
+                <span class="legend-item">
+                    <i class="legend-dot borrowed-dot"></i>
+                    已借用
+                </span>
+                <span class="legend-item">
+                    <i class="legend-dot overdue-dot"></i>
+                    尚未歸還
+                </span>
+                <span class="legend-item">
+                    <i class="legend-dot returned-dot"></i>
+                    已歸還
+                </span>
+            </div>
+            <span class="calendar-scroll-hint">
+                {% if is_admin %}點選時段區塊查看申請詳情{% else %}左右滑動可查看完整七日{% endif %}
+            </span>
+        </div>
+
+        <div class="calendar-table-wrapper" role="region" aria-label="七日教室借用週曆" tabindex="0">
+            <div class="calendar-grid">
+
+                <div class="calendar-time-header">時間</div>
+
+                {% for day in calendar_days %}
+                <div class="calendar-day-header{% if day == today %} is-today{% endif %}">
+                    <div class="day-date">
+                        {{ short_date(day) }}
+                    </div>
+                </div>
+                {% endfor %}
+
+                <div class="calendar-time-axis" aria-hidden="true">
+                    {% for hour in hour_marks %}
+                    <div
+                        class="time-label
+                        {% if hour == 8 %}first-time-label
+                        {% elif hour == 17 %}last-time-label
+                        {% endif %}"
+                        style="top: {{ (hour - 8) * 60 }}px;"
+                    >
+                        {{ "%02d:00"|format(hour) }}
+                    </div>
+                    {% endfor %}
+                </div>
+
+                {% for column in calendar_columns %}
+                <div class="calendar-day-column{% if column.day == today %} is-today{% endif %}">
+
+                    {% for hour in hour_marks %}
+                    <div
+                        class="calendar-hour-line"
+                        style="top: {{ (hour - 8) * 60 }}px;"
+                    ></div>
+                    {% endfor %}
+
+                    {% for booking in column.bookings %}
+                    <div
+                        class="booking-block
+                        {% if booking.status == 'pending' %}pending
+                        {% elif booking.status == 'returned' %}returned
+                        {% elif booking.status == 'checked_out' and booking.display_status == '尚未歸還' %}overdue
+                        {% else %}borrowed{% endif %}{% if booking.height_px < 42 %} compact{% endif %}"
+                        style="top: {{ booking.top_px }}px; height: {{ booking.height_px }}px;"
+                        title="{{ booking.display_status }}（{{ booking.starts_at.strftime('%H:%M') }}～{{ booking.ends_at.strftime('%H:%M') }}）"
+                        {% if is_admin %}
+                        role="button"
+                        tabindex="0"
+                        data-booking-details
+                        data-room="{{ room.code }}｜{{ room.name }}"
+                        data-room-id="{{ room.id }}"
+                        data-applicant="{{ booking.applicant_name }}"
+                        data-email="{{ booking.applicant_email }}"
+                        data-period="{{ short_date(booking.starts_at) }} {{ booking.starts_at.strftime('%H:%M') }}～{{ booking.ends_at.strftime('%H:%M') }}"
+                        data-status="{{ booking.display_status }}"
+                        data-status-slug="{{ booking.status_slug }}"
+                        data-equipment="{{ booking.equipment_names|join('、') or '無' }}"
+                        data-purpose="{{ booking.purpose }}"
+                        data-reviewer="{{ booking.reviewer_name or '尚未審核' }}"
+                        data-review-note="{{ booking.review_note or '無' }}"
+                        data-booking-date="{{ booking.starts_at.date().isoformat() }}"
+                        {% endif %}
+                    >
+                        <div class="booking-block-status">{{ booking.display_status }}</div>
+                        <div class="booking-time">
+                            {{ booking.starts_at.strftime("%H:%M") }}～{{ booking.ends_at.strftime("%H:%M") }}
+                        </div>
+                    </div>
+                    {% endfor %}
+
+                </div>
+                {% endfor %}
+
+            </div>
+        </div>
+    </div>
+
+    {% if is_admin %}
+    <div class="booking-modal-overlay booking-details-overlay" id="booking-details-modal" aria-hidden="true">
+        <section class="booking-modal" role="dialog" aria-modal="true" aria-labelledby="booking-details-title">
+            <div class="modal-header">
+                <div>
+                    <h2 id="booking-details-title">借用申請詳細資料</h2>
+                    <p>管理員日曆中的申請資訊</p>
+                </div>
+                <button type="button" class="modal-close" data-close-booking-details aria-label="關閉">×</button>
+            </div>
+            <dl class="booking-detail-list">
+                <div><dt>教室</dt><dd data-detail-room></dd></div>
+                <div><dt>申請人</dt><dd data-detail-applicant></dd></div>
+                <div><dt>Email</dt><dd data-detail-email></dd></div>
+                <div><dt>借用時段</dt><dd data-detail-period></dd></div>
+                <div><dt>狀態</dt><dd data-detail-status></dd></div>
+                <div><dt>借用物品</dt><dd data-detail-equipment></dd></div>
+                <div><dt>借用用途</dt><dd data-detail-purpose></dd></div>
+                <div><dt>審核人</dt><dd data-detail-reviewer></dd></div>
+                <div><dt>審核說明</dt><dd data-detail-review-note></dd></div>
+            </dl>
+            <div class="modal-actions">
+                <a href="/bookings/admin" class="booking-btn-secondary" data-admin-review-link>前往管理員審核與紀錄</a>
+                <button type="button" class="booking-btn-primary" data-close-booking-details>關閉</button>
+            </div>
+        </section>
+    </div>
+    {% endif %}
+
+</div>
+
+
+<div
+    class="booking-modal-overlay"
+    id="booking-modal"
+    aria-hidden="true"
+>
+    <div
+        class="booking-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-modal-title"
+    >
+
+        <div class="modal-header">
+            <div>
+                <h2 id="booking-modal-title">我要借用</h2>
+                <p>請填寫借用時段、設備與用途</p>
+            </div>
+
+            <button
+                type="button"
+                class="modal-close"
+                data-close-booking-modal
+                aria-label="關閉"
+            >
+                ×
+            </button>
+        </div>
+
+        <form
+            method="post"
+            action="/bookings/{{ room.id }}/apply"
+            id="booking-form"
+        >
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ request.state.csrf_token }}"
+            >
+
+            <div class="modal-section">
+                <label class="section-label">借用教室</label>
+                <div class="selected-room">
+                    <span class="room-badge">{{ room.code }}</span>
+                    <span>{{ room.name }}（{{ room.floor }}F · 容納 {{ room.capacity }} 人）</span>
+                </div>
+            </div>
+
+            <div class="modal-section">
+                <label class="section-label">借用時間</label>
+
+                <div class="modal-time-fields">
+                    <div class="modal-field">
+                        <label for="booking-date">借用日期</label>
+                        <input
+                            type="date"
+                            id="booking-date"
+                            name="booking_date"
+                            min="{{ today }}"
+                            value="{{ today }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="start-time">開始時間</label>
+                        <input
+                            type="time"
+                            id="start-time"
+                            name="start_time"
+                            min="08:00"
+                            max="17:00"
+                            required
+                        >
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="end-time">結束時間</label>
+                        <input
+                            type="time"
+                            id="end-time"
+                            name="end_time"
+                            min="08:00"
+                            max="17:00"
+                            required
+                        >
+                    </div>
+                </div>
+
+                <p class="modal-hint">
+                    開放借用時間為每日 08:00～17:00。
+                </p>
+            </div>
+
+            <div class="modal-section">
+                <label class="section-label">借用設備與數量</label>
+                {% include "bookings/_equipment_fields.html" %}
+            </div>
+
+            <div class="booking-modal-error" id="booking-modal-error" role="alert" hidden></div>
+
+            <div class="modal-section">
+                <label class="section-label" for="booking-purpose">
+                    借用用途
+                </label>
+
+                <textarea
+                    id="booking-purpose"
+                    name="purpose"
+                    rows="3"
+                    placeholder="請輸入借用用途"
+                    required
+                ></textarea>
+            </div>
+
+            <div class="modal-actions">
+                <button
+                    type="button"
+                    class="booking-btn-secondary"
+                    data-close-booking-modal
+                >
+                    取消
+                </button>
+
+                <button
+                    type="submit"
+                    class="booking-btn-primary"
+                >
+                    送出申請
+                </button>
+            </div>
+        </form>
+
+    </div>
+</div>
+
+<div class="booking-modal-overlay booking-confirm-overlay" id="booking-confirm-modal" aria-hidden="true">
+    <section class="booking-modal booking-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="booking-confirm-title">
+        <div class="modal-header">
+            <div>
+                <h2 id="booking-confirm-title">確認借用內容</h2>
+                <p>請確認以下資訊正確，再送出申請。</p>
+            </div>
+        </div>
+        <dl class="booking-confirm-summary">
+            <div><dt>借用人</dt><dd>{{ user.display_name }}</dd></div>
+            <div><dt>借用教室</dt><dd>{{ room.code }}｜{{ room.name }}</dd></div>
+            <div><dt>借用時間</dt><dd id="booking-confirm-period"></dd></div>
+            <div><dt>借用物品</dt><dd><ul id="booking-confirm-equipment"></ul></dd></div>
+        </dl>
+        <div class="modal-actions">
+            <button type="button" class="booking-btn-secondary" data-cancel-booking-confirm>返回修改</button>
+            <button type="button" class="booking-btn-primary" data-confirm-booking-submit>確認送出</button>
+        </div>
+    </section>
+</div>
+{% endblock %}

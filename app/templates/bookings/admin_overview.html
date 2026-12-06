@@ -1,0 +1,355 @@
+{% extends "bookings/layout.html" %}
+{% from "bookings/_macros.html" import short_date %}
+{% block title %}管理員審核與借用紀錄{% endblock %}
+
+{% block booking_content %}
+<div class="booking-page">
+
+
+    <div class="booking-header">
+        <div>
+            <h1>借用審核與領用歸還</h1>
+            <p class="booking-subtitle">審核申請、管理設備庫存與註記領用歸還</p>
+        </div>
+
+        <div class="booking-header-actions">
+            {% if rooms %}
+            {% set calendar_room_id = selected_room_id or rooms[0].id %}
+            <a href="/bookings/{{ calendar_room_id }}" class="booking-btn-secondary">開啟借用日曆</a>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if notice_message %}
+    <div class="booking-alert" role="status">
+        {{ notice_message }}
+    </div>
+    {% endif %}
+
+    {% if error_message %}
+    <div class="booking-alert booking-alert--error" role="alert">
+        {{ error_message }}
+    </div>
+    {% endif %}
+
+    {% set room_q = selected_room_id or '' %}
+    {% set week_q = selected_week.isoformat() if selected_week else '' %}
+    {% set q_val = search_query or '' %}
+
+    {% if shared_equipment %}
+    <details class="admin-inventory-panel">
+        <summary>設備總庫存數量設定（各時段剩餘可借數量依此計算）</summary>
+        <div class="admin-inventory-grid">
+            {% for eq in shared_equipment %}
+            <form method="post" action="/bookings/admin/equipment/{{ eq.id }}/quantity" class="admin-inventory-item">
+                <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                <input type="hidden" name="room_filter" value="{{ room_q }}">
+                <input type="hidden" name="week_filter" value="{{ week_q }}">
+                <input type="hidden" name="q_filter" value="{{ q_val }}">
+
+                <label for="eq-total-{{ eq.id }}">{{ eq.name }}</label>
+                <div class="admin-inventory-controls">
+                    <input
+                        type="number"
+                        id="eq-total-{{ eq.id }}"
+                        name="total_quantity"
+                        min="1"
+                        max="999"
+                        value="{{ eq.total_quantity }}"
+                        required
+                    >
+                    <button type="submit" class="week-nav-btn">更新</button>
+                </div>
+            </form>
+            {% endfor %}
+        </div>
+    </details>
+    {% endif %}
+
+
+    <div class="admin-stats">
+        <a href="?status=pending{% if room_q %}&room_id={{ room_q }}{% endif %}{% if week_q %}&week={{ week_q }}{% endif %}{% if q_val %}&q={{ q_val|urlencode }}{% endif %}"
+           class="admin-stat-card admin-stat-card--pending{% if status_filter == 'pending' %} is-active{% endif %}">
+            <span class="stat-label">待審核</span>
+            <strong class="stat-value">{{ counts.pending }}</strong>
+        </a>
+
+        <a href="?status=approved{% if room_q %}&room_id={{ room_q }}{% endif %}{% if week_q %}&week={{ week_q }}{% endif %}{% if q_val %}&q={{ q_val|urlencode }}{% endif %}"
+           class="admin-stat-card admin-stat-card--approved{% if status_filter == 'approved' %} is-active{% endif %}">
+            <span class="stat-label">待領用（已登記）</span>
+            <strong class="stat-value">{{ counts.approved }}</strong>
+        </a>
+
+        <a href="?status=checked_out{% if room_q %}&room_id={{ room_q }}{% endif %}{% if week_q %}&week={{ week_q }}{% endif %}{% if q_val %}&q={{ q_val|urlencode }}{% endif %}"
+           class="admin-stat-card admin-stat-card--checked-out{% if status_filter == 'checked_out' %} is-active{% endif %}">
+            <span class="stat-label">借用中</span>
+            <strong class="stat-value">{{ counts.checked_out }}</strong>
+        </a>
+
+        <a href="?status=overdue{% if room_q %}&room_id={{ room_q }}{% endif %}{% if week_q %}&week={{ week_q }}{% endif %}{% if q_val %}&q={{ q_val|urlencode }}{% endif %}"
+           class="admin-stat-card admin-stat-card--overdue{% if status_filter == 'overdue' %} is-active{% endif %}">
+            <span class="stat-label">逾期未歸還</span>
+            <strong class="stat-value">{{ counts.overdue }}</strong>
+        </a>
+    </div>
+
+
+    <div class="booking-toolbar-card">
+        <div class="admin-filter-tabs">
+            {% set filter_tabs = [
+                ('all', '全部', none),
+                ('pending', '審核中', counts.pending),
+                ('approved', '已登記', counts.approved),
+                ('checked_out', '借用中', counts.checked_out),
+                ('overdue', '尚未歸還', counts.overdue),
+                ('returned', '已歸還', none),
+                ('rejected', '未通過／已逾期', none),
+            ] %}
+            {% for key, label, count in filter_tabs %}
+            <a href="?status={{ key }}{% if room_q %}&room_id={{ room_q }}{% endif %}{% if week_q %}&week={{ week_q }}{% endif %}{% if q_val %}&q={{ q_val|urlencode }}{% endif %}"
+               class="filter-pill{% if status_filter == key %} is-active{% endif %}">
+                <span>{{ label }}</span>
+                {% if count is not none %}
+                <span class="filter-pill-count">{{ count }}</span>
+                {% endif %}
+            </a>
+            {% endfor %}
+        </div>
+
+        <form method="get" action="/bookings/admin" class="toolbar-week admin-filter-form">
+            <input type="hidden" name="status" value="{{ status_filter }}">
+
+            <div class="toolbar-field toolbar-field--search">
+                <label for="admin-search-input">搜尋條件</label>
+                <input
+                    type="search"
+                    id="admin-search-input"
+                    name="q"
+                    value="{{ q_val }}"
+                    placeholder="搜尋借用人、Email、用途或物品"
+                >
+            </div>
+
+            <div class="toolbar-field toolbar-field--room">
+                <label for="admin-room-filter">教室</label>
+                <select id="admin-room-filter" name="room_id" onchange="this.form.submit()">
+                    <option value="">全部教室</option>
+                    {% for item in rooms %}
+                    <option value="{{ item.id }}" {% if selected_room_id == item.id %}selected{% endif %}>
+                        {{ item.code }}｜{{ item.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="toolbar-field toolbar-field--date">
+                <label for="admin-week-filter">指定週次</label>
+                <input
+                    type="date"
+                    id="admin-week-filter"
+                    name="week"
+                    value="{{ week_q }}"
+                    onchange="this.form.submit()"
+                >
+            </div>
+
+            <div class="admin-search-actions">
+                <button type="submit" class="booking-btn-primary">搜尋</button>
+                {% if q_val or selected_room_id or selected_week %}
+                <a href="?status={{ status_filter }}" class="week-nav-btn">
+                    清除條件
+                </a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    {% if week_start and week_end %}
+    <p class="admin-week-caption">
+        目前篩選週次：{{ short_date(week_start) }} ～ {{ short_date(week_end) }}（台北時間）
+    </p>
+    {% endif %}
+
+    {% if booking_rows %}
+    <div class="my-booking-list">
+        {% for row in booking_rows %}
+        {% set booking = row.booking %}
+        <article class="my-booking-card my-booking-card--{{ row.status_class }}">
+
+            <div class="my-booking-top">
+                <div>
+                    <div class="my-booking-room">
+                        <span class="room-badge">{{ row.room.code }}</span>
+                        <span>{{ row.room.name }}</span>
+                        <span class="applicant-tag">
+                            申請人：{{ row.applicant.display_name }}（{{ row.applicant.email }}）
+                        </span>
+                    </div>
+
+                    <div class="my-booking-time">
+                        {{ short_date(row.starts_at) }}
+                        ·
+                        {{ row.starts_at.strftime("%H:%M") }} ～ {{ row.ends_at.strftime("%H:%M") }}
+                    </div>
+                </div>
+
+                <span class="my-booking-status status-{{ row.status_class }}">
+                    {{ row.display_status }}
+                </span>
+            </div>
+
+            <div class="my-booking-info">
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用物品</span>
+                    <div>
+                        {% if row.equipment_names %}
+                        <div class="equipment-chips">
+                            {% for name in row.equipment_names %}
+                            <span class="equipment-chip">{{ name }}</span>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <span>無</span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用用途</span>
+                    <span>{{ booking.purpose or "未填寫" }}</span>
+                </div>
+
+                {% if row.reviewer or booking.review_note %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">審核紀錄</span>
+                    <span>
+                        {% if row.reviewer %}{{ row.reviewer.display_name }}{% endif %}
+                        {% if row.reviewed_at %}（{{ short_date(row.reviewed_at) }} {{ row.reviewed_at.strftime("%H:%M") }}）{% endif %}
+                        {% if booking.review_note %}：{{ booking.review_note }}{% endif %}
+                    </span>
+                </div>
+                {% endif %}
+
+                {% if row.checked_out_at %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">領用借出時間</span>
+                    <span>{{ short_date(row.checked_out_at) }} {{ row.checked_out_at.strftime("%H:%M") }}</span>
+                </div>
+                {% endif %}
+
+                {% if row.returned_at %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">歸還確認時間</span>
+                    <span>
+                        {{ short_date(row.returned_at) }} {{ row.returned_at.strftime("%H:%M") }}
+                        {% if booking.return_note %}｜備註：{{ booking.return_note }}{% endif %}
+                    </span>
+                </div>
+                {% endif %}
+            </div>
+
+            {% if booking.status in ('pending', 'approved', 'checked_out') %}
+            <div class="admin-card-actions">
+                {% if booking.status == 'pending' %}
+                <form method="post" class="admin-action-form" data-review-form>
+                    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                    <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                    <input type="hidden" name="room_filter" value="{{ room_q }}">
+                    <input type="hidden" name="week_filter" value="{{ week_q }}">
+                    <input type="hidden" name="q_filter" value="{{ q_val }}">
+
+                    <input
+                        type="text"
+                        name="review_note"
+                        placeholder="審核說明（通過可選填；退件必須填寫原因）"
+                        aria-label="審核說明"
+                    >
+
+                    <div class="admin-action-buttons">
+                        <button
+                            type="submit"
+                            formaction="/bookings/admin/{{ booking.id }}/approve"
+                            class="booking-btn-primary"
+                        >
+                            審核通過
+                        </button>
+                        <button
+                            type="submit"
+                            formaction="/bookings/admin/{{ booking.id }}/reject"
+                            class="booking-btn-danger"
+                            data-require-note="true"
+                        >
+                            退件
+                        </button>
+                    </div>
+                </form>
+
+                {% elif booking.status == 'approved' %}
+                <form method="post" action="/bookings/admin/{{ booking.id }}/checkout" class="admin-action-form admin-action-form--end">
+                    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                    <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                    <input type="hidden" name="room_filter" value="{{ room_q }}">
+                    <input type="hidden" name="week_filter" value="{{ week_q }}">
+                    <input type="hidden" name="q_filter" value="{{ q_val }}">
+
+                    <span class="admin-action-hint">申請人領取鑰匙與借用物品時，請註記借出</span>
+                    <button type="submit" class="booking-btn-primary">
+                        註記借出（領用）
+                    </button>
+                </form>
+
+                {% elif booking.status == 'checked_out' %}
+                <form method="post" action="/bookings/admin/{{ booking.id }}/return" class="admin-action-form">
+                    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                    <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                    <input type="hidden" name="room_filter" value="{{ room_q }}">
+                    <input type="hidden" name="week_filter" value="{{ week_q }}">
+                    <input type="hidden" name="q_filter" value="{{ q_val }}">
+
+                    <input
+                        type="text"
+                        name="return_note"
+                        placeholder="歸還備註（選填，例如鑰匙與器材確認無誤）"
+                        aria-label="歸還備註"
+                    >
+
+                    <button type="submit" class="booking-btn-primary">
+                        確認註記歸還
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+
+        </article>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="my-booking-empty">
+        <p>目前沒有符合條件的借用紀錄</p>
+        <span>可切換上方狀態頁籤或調整搜尋與篩選條件。</span>
+    </div>
+    {% endif %}
+
+</div>
+
+<script>
+document.querySelectorAll("form[data-review-form]").forEach(function(form) {
+    form.addEventListener("submit", function(event) {
+        const submitter = event.submitter;
+        if (!submitter || submitter.dataset.requireNote !== "true") {
+            return;
+        }
+        const noteInput = form.querySelector("input[name='review_note']");
+        if (!noteInput || !noteInput.value.trim()) {
+            event.preventDefault();
+            alert("退件時請填寫審核說明，讓申請人了解原因。");
+            if (noteInput) {
+                noteInput.focus();
+            }
+        }
+    });
+});
+</script>
+{% endblock %}

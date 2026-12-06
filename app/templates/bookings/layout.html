@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', path='booking.css') }}?v=booking-date-weekday-2">
+{% block booking_head %}{% endblock %}
+{% endblock %}
+{% block content %}
+{% set active_tab = 'mine' if request.url.path == '/bookings/mine' else 'admin' if request.url.path == '/bookings/admin' else 'week' %}
+{% include "bookings/_nav.html" %}
+{% block booking_content %}{% endblock %}
+{% endblock %}

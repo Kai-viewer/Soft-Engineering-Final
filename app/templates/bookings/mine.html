@@ -1,0 +1,120 @@
+{% extends "bookings/layout.html" %}
+{% from "bookings/_macros.html" import short_date %}
+{% block title %}我的借用紀錄{% endblock %}
+
+{% block booking_content %}
+<div class="booking-page">
+
+
+    <div class="booking-header">
+        <div>
+            <h1>我的借用紀錄</h1>
+            <p class="booking-subtitle">查看自己的教室與設備借用申請進度</p>
+        </div>
+
+        <div class="booking-header-actions">
+            <a href="/bookings" class="booking-btn-secondary">
+                返回教室借用
+            </a>
+        </div>
+    </div>
+
+    {% if booking_rows %}
+
+    <div class="my-booking-list">
+        {% for row in booking_rows %}
+        {% set status_slug =
+            'pending' if row.booking.status == 'pending'
+            else 'rejected' if row.booking.status == 'rejected'
+            else 'expired' if row.booking.status == 'expired'
+            else 'returned' if row.booking.status == 'returned'
+            else 'overdue' if row.booking.status == 'checked_out' and row.display_status == '尚未歸還'
+            else 'checked-out' if row.booking.status == 'checked_out'
+            else 'approved'
+        %}
+        <article class="my-booking-card my-booking-card--{{ status_slug }}">
+
+            <div class="my-booking-top">
+                <div>
+                    <div class="my-booking-room">
+                        <span class="room-badge">{{ row.room.code }}</span>
+                        <span>{{ row.room.name }}</span>
+                    </div>
+
+                    <div class="my-booking-time">
+                        {{ short_date(row.starts_at) }}
+                        ·
+                        {{ row.starts_at.strftime("%H:%M") }} ～ {{ row.ends_at.strftime("%H:%M") }}
+                    </div>
+                </div>
+
+                <span class="my-booking-status status-{{ status_slug }}">
+                    {{ row.display_status }}
+                </span>
+            </div>
+
+            <div class="my-booking-info">
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用設備</span>
+                    <div>
+                        {% if row.equipment_names %}
+                        <div class="equipment-chips">
+                            {% for name in row.equipment_names %}
+                            <span class="equipment-chip">{{ name }}</span>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <span>無</span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用用途</span>
+                    <span>{{ row.booking.purpose or "未填寫" }}</span>
+                </div>
+
+                {% if row.reviewer or row.booking.review_note %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">管理員審核</span>
+                    <span>
+                        {% if row.reviewer %}{{ row.reviewer.display_name }}{% endif %}
+                        {% if row.reviewed_at %}（{{ short_date(row.reviewed_at) }} {{ row.reviewed_at.strftime("%H:%M") }}）{% endif %}
+                        {% if row.booking.review_note %}：{{ row.booking.review_note }}{% endif %}
+                    </span>
+                </div>
+                {% endif %}
+
+                {% if row.checked_out_at %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">領用借出時間</span>
+                    <span>{{ short_date(row.checked_out_at) }} {{ row.checked_out_at.strftime("%H:%M") }}</span>
+                </div>
+                {% endif %}
+
+                {% if row.returned_at or row.booking.return_note %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">歸還紀錄</span>
+                    <span>
+                        {% if row.returned_at %}{{ short_date(row.returned_at) }} {{ row.returned_at.strftime("%H:%M") }}{% endif %}
+                        {% if row.booking.return_note %}{% if row.returned_at %}｜{% endif %}{{ row.booking.return_note }}{% endif %}
+                    </span>
+                </div>
+                {% endif %}
+            </div>
+
+        </article>
+        {% endfor %}
+    </div>
+
+    {% else %}
+
+    <div class="my-booking-empty">
+        <p>目前沒有借用紀錄</p>
+        <span>送出教室借用申請後，可以在這裡查看審核進度與借用明細。</span>
+    </div>
+
+    {% endif %}
+
+</div>
+{% endblock %}
