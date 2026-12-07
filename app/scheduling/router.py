@@ -16,6 +16,7 @@ from app.scheduling.calendar import (
 )
 from app.scheduling.models import Course
 from app.spaces.models import Room
+from app.spaces.occupancy import has_active_booking, lock_room
 
 router = APIRouter(prefix="/scheduling", tags=["scheduling"])
 Editor = Annotated[User, Depends(require_role("teacher", "admin"))]
@@ -120,7 +121,8 @@ def conflicts_page(request: Request, db: Db, user: Admin):
 
 
 def render_form(request: Request, db: Db, user: User, course: Course | None = None,
-                fields: CourseForm | None = None, error: str | None = None):
+                fields: CourseForm | None = None, error: str | None = None,
+                error_status: int = 422):
     rooms = select(Room).where(Room.active.is_(True))
     if course is not None:
         rooms = select(Room).where(or_(Room.active.is_(True), Room.id == course.room_id))
@@ -143,7 +145,7 @@ def render_form(request: Request, db: Db, user: User, course: Course | None = No
     return templates.TemplateResponse(request, "scheduling/form.html", {
         "course": course, "fields": fields, "teachers": teachers, "statuses": STATUSES,
         "rooms": db.scalars(rooms.order_by(Room.code)).all(), "error": error,
-    }, status_code=422 if error else 200)
+    }, status_code=error_status if error else 200)
 
 
 @router.get("/courses/new")
@@ -186,6 +188,13 @@ def save_course(request: Request, db: Db, user: User, fields: CourseForm, course
         course.title, course.room_id, local_datetime(course.starts_at), local_datetime(course.ends_at)
     ) == (title, room.id, start, end):
         return redirect("/scheduling/courses")
+
+    if status == "confirmed":
+        room = lock_room(db, room.id)
+        if room is None or (not room.active and (course is None or room.id != course.room_id)):
+            return render_form(request, db, user, course, fields, "請選擇可使用的教室。")
+        if has_active_booking(db, room.id, start, end):
+            return render_form(request, db, user, course, fields, "此時段已有借用申請或借用紀錄。", error_status=409)
 
     if course is None:
         course = Course()
@@ -239,9 +248,16 @@ def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, chang
         local_value(course.starts_at), local_value(course.ends_at)
     ):
         raise HTTPException(409, "課程時間已變更，請重新整理週曆")
+    if course.status == "confirmed":
+        lock_room(db, course.room_id)
+        if has_active_booking(db, course.room_id, next_start, next_end):
+            raise HTTPException(409, "此時段已有借用申請或借用紀錄。")
     updated = db.execute(
         update(Course)
-        .where(Course.id == course.id, Course.starts_at == course.starts_at, Course.ends_at == course.ends_at)
+        .where(
+            Course.id == course.id, Course.room_id == course.room_id, Course.status == course.status,
+            Course.starts_at == course.starts_at, Course.ends_at == course.ends_at,
+        )
         .values(starts_at=next_start, ends_at=next_end)
         .returning(Course.id)
         .execution_options(synchronize_session=False)

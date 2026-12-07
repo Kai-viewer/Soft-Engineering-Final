@@ -20,6 +20,7 @@
         </div>
 
         <div class="booking-header-actions">
+            <a href="/rooms/{{ room.id }}" class="booking-btn-secondary">教室資訊</a>
             <a href="/bookings/mine" class="booking-btn-secondary">
                 我的借用紀錄
             </a>
@@ -108,6 +109,10 @@
         <div class="calendar-card-bar">
             <div class="calendar-legend" aria-label="狀態圖例">
                 <span class="legend-item">
+                    <i class="legend-dot course-dot"></i>
+                    排課占用
+                </span>
+                <span class="legend-item">
                     <i class="legend-dot pending-dot"></i>
                     審核中
                 </span>
@@ -164,6 +169,15 @@
                         class="calendar-hour-line"
                         style="top: {{ (hour - 8) * 60 }}px;"
                     ></div>
+                    {% endfor %}
+
+                    {% for course in column.courses %}
+                    <div class="booking-block course-occupied"
+                         style="top: {{ course.top_px }}px; height: {{ course.height_px }}px;"
+                         title="排課占用（{{ course.starts_at.strftime('%H:%M') }}～{{ course.ends_at.strftime('%H:%M') }}）">
+                        <div class="booking-block-status">排課占用</div>
+                        <div class="booking-time">{{ course.starts_at.strftime('%H:%M') }}～{{ course.ends_at.strftime('%H:%M') }}</div>
+                    </div>
                     {% endfor %}
 
                     {% for booking in column.bookings %}

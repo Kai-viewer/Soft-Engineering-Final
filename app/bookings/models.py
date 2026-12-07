@@ -5,6 +5,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 
+ACTIVE_BOOKING_STATUSES = ("pending", "approved", "checked_out")
+
 
 class Equipment(Base):
     __tablename__ = "equipment"

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pwdlib import PasswordHash
 from sqlalchemy import select
@@ -71,10 +71,13 @@ def require_role(*roles: str):
 
 
 @router.get("/login", include_in_schema=False)
-def login_page(request: Request, user: OptionalUser):
+def login_page(
+    request: Request, user: OptionalUser,
+    booking_room: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
+):
     if user:
-        return RedirectResponse("/", status_code=303)
-    return templates.TemplateResponse(request, "login.html")
+        return RedirectResponse(f"/bookings/{booking_room}" if booking_room else "/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"booking_room": booking_room})
 
 
 @router.post("/login", include_in_schema=False)
@@ -84,6 +87,7 @@ def login(
     previous: ActiveSession,
     email: Annotated[str, Form(max_length=254)],
     password: Annotated[str, Form(max_length=256)],
+    booking_room: Annotated[int | None, Form(ge=1, le=2_147_483_647)] = None,
 ):
     origin = request.headers.get("origin")
     same_origin = f"{request.url.scheme}://{request.url.netloc}"
@@ -100,7 +104,7 @@ def login(
     if not valid or user is None or user.status != "approved":
         return templates.TemplateResponse(
             request, "login.html",
-            {"error": "帳號或密碼不符，或帳號尚未通過審核。", "email": email},
+            {"error": "帳號或密碼不符，或帳號尚未通過審核。", "email": email, "booking_room": booking_room},
             status_code=401,
         )
     if previous:
@@ -114,7 +118,9 @@ def login(
         csrf_token=secrets.token_urlsafe(32),
         expires_at=datetime.now(timezone.utc) + SESSION_DURATION,
     ))
-    landing = "/admin/rooms" if user.role == "admin" else "/"  # 管理員直接進管理頁
+    landing = "/admin/rooms" if user.role == "admin" else "/"
+    if booking_room:
+        landing = f"/bookings/{booking_room}"
     db.commit()
     response = RedirectResponse(landing, status_code=303)
     response.set_cookie(

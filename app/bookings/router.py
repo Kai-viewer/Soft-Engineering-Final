@@ -10,16 +10,16 @@ from sqlalchemy.orm import aliased
 
 from app.accounts.models import User
 from app.accounts.router import CurrentUser, require_role
-from app.bookings.models import Booking, BookingItem, Equipment
+from app.bookings.models import ACTIVE_BOOKING_STATUSES, Booking, BookingItem, Equipment
 from app.core.db import Db
 from app.core.web import TAIPEI, templates
 from app.spaces.models import Room
+from app.spaces.occupancy import confirmed_courses, has_active_booking, lock_room
 
 router = APIRouter(tags=["bookings"])
 Admin = Annotated[User, Depends(require_role("admin"))]
 
 KEY_EQUIPMENT_CODE = "DEMO-KEY"
-ACTIVE_BOOKING_STATUSES = ("pending", "approved", "checked_out")
 CALENDAR_BOOKING_STATUSES = ("pending", "approved", "checked_out", "returned")
 ADMIN_STATUS_FILTERS = ("all", "pending", "approved", "checked_out", "overdue", "returned", "rejected")
 ADMIN_NOTICES = {
@@ -346,7 +346,7 @@ def render_admin_overview(
 def booking_index(request: Request, user: CurrentUser, db: Db):
     room = db.scalar(
         select(Room)
-        .where(Room.active.is_(True))
+        .where(Room.active.is_(True), Room.bookable.is_(True))
         .order_by(Room.floor, Room.code)
         .limit(1)
     )
@@ -457,8 +457,14 @@ def booking_approve(
     booking = db.get(Booking, booking_id)
     if booking is None:
         raise HTTPException(status_code=404, detail="找不到借用申請")
+    room = lock_room(db, booking.room_id)
+    if room is None or not room.active or not room.bookable:
+        raise HTTPException(status_code=409, detail="這間教室目前不開放借用")
+    db.refresh(booking)
     if booking.status != "pending":
         raise HTTPException(status_code=400, detail="只有審核中的申請可以核准")
+    if db.scalar(confirmed_courses(booking.room_id, booking.starts_at, booking.ends_at).limit(1)) is not None:
+        raise HTTPException(status_code=409, detail="此時段已有已確認排課")
 
     conflict = db.scalar(
         select(Booking.id)
@@ -648,11 +654,11 @@ def booking_week(
 ):
     expire_uncollected_bookings(db)
     room = db.get(Room, room_id)
-    if room is None or not room.active:
-        raise HTTPException(status_code=404, detail="找不到這間教室")
+    if room is None or not room.active or not room.bookable:
+        raise HTTPException(status_code=404, detail="找不到可借用的教室")
 
     rooms = db.scalars(
-        select(Room).where(Room.active.is_(True)).order_by(Room.floor, Room.code)
+        select(Room).where(Room.active.is_(True), Room.bookable.is_(True)).order_by(Room.floor, Room.code)
     ).all()
     equipment_list = db.scalars(select(Equipment).order_by(Equipment.id)).all()
 
@@ -672,6 +678,10 @@ def booking_week(
         .order_by(Booking.starts_at)
     ).all()
 
+    courses = [
+        (to_taipei(course.starts_at), to_taipei(course.ends_at))
+        for course in db.scalars(confirmed_courses(room_id, start_utc, end_utc))
+    ]
     now = datetime.now(TAIPEI)
     admin_details: dict[int, dict] = {}
     if is_admin and bookings:
@@ -742,7 +752,19 @@ def booking_week(
                 **details,
             })
 
-        calendar_columns.append({"day": day, "bookings": day_bookings})
+        course_blocks = []
+        for start, end in courses:
+            visible_start = max(start, opening_time)
+            visible_end = min(end, closing_time)
+            if visible_start < visible_end:
+                course_blocks.append({
+                    "starts_at": visible_start,
+                    "ends_at": visible_end,
+                    "top_px": (visible_start - opening_time).total_seconds() / 60,
+                    "height_px": (visible_end - visible_start).total_seconds() / 60,
+                })
+
+        calendar_columns.append({"day": day, "bookings": day_bookings, "courses": course_blocks})
 
     return templates.TemplateResponse(
         request,
@@ -783,12 +805,11 @@ async def booking_apply(
     purpose: str = Form(...),
 ):
     modal_request = request.headers.get("x-requested-with") == "XMLHttpRequest"
-    room = db.get(Room, room_id)
-    if room is None or not room.active:
-        raise HTTPException(status_code=404, detail="找不到這間教室")
-
     verify_csrf(request, csrf_token)
     form_data = await request.form()
+    room = lock_room(db, room_id)
+    if room is None or not room.active or not room.bookable:
+        raise HTTPException(status_code=404, detail="找不到可借用的教室")
     equipment_list = db.scalars(select(Equipment).order_by(Equipment.id)).all()
     equipment_by_id = {eq.id: eq for eq in equipment_list}
 
@@ -849,17 +870,10 @@ async def booking_apply(
     starts_at = starts_at_local.astimezone(timezone.utc)
     ends_at = datetime.combine(booking_date, end_time, tzinfo=TAIPEI).astimezone(timezone.utc)
 
-    overlapping_booking = db.scalar(
-        select(Booking.id)
-        .where(
-            Booking.room_id == room_id,
-            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-            Booking.starts_at < ends_at,
-            Booking.ends_at > starts_at,
-        )
-        .limit(1)
-    )
-    if overlapping_booking is not None:
+    if db.scalar(confirmed_courses(room_id, starts_at, ends_at).limit(1)) is not None:
+        return fail("此時段已有已確認排課，請選擇其他時間")
+
+    if has_active_booking(db, room_id, starts_at, ends_at):
         return fail("此時段已有其他借用申請，請選擇其他時間")
 
     availability = {item["id"]: item for item in get_equipment_availability(db, starts_at, ends_at)}
