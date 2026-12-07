@@ -1,0 +1,21 @@
+{% extends "bookings/layout.html" %}
+{% block title %}教室借用{% endblock %}
+
+{% block booking_content %}
+<div class="booking-page">
+
+
+    <div class="booking-header">
+        <div>
+            <h1>教室借用</h1>
+            <p class="booking-subtitle">選擇教室並查看每週借用狀態</p>
+        </div>
+    </div>
+
+    <div class="my-booking-empty">
+        <p>目前沒有開放借用的教室</p>
+        <span>請先由系統建立或啟用測試空間資料。</span>
+    </div>
+
+</div>
+{% endblock %}

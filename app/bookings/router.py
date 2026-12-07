@@ -1,3 +1,901 @@
-from fastapi import APIRouter
+import secrets
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Annotated
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import aliased
+
+from app.accounts.models import User
+from app.accounts.router import CurrentUser, require_role
+from app.bookings.models import Booking, BookingItem, Equipment
+from app.core.db import Db
+from app.core.web import TAIPEI, templates
+from app.spaces.models import Room
 
 router = APIRouter(tags=["bookings"])
+Admin = Annotated[User, Depends(require_role("admin"))]
+
+KEY_EQUIPMENT_CODE = "DEMO-KEY"
+ACTIVE_BOOKING_STATUSES = ("pending", "approved", "checked_out")
+CALENDAR_BOOKING_STATUSES = ("pending", "approved", "checked_out", "returned")
+ADMIN_STATUS_FILTERS = ("all", "pending", "approved", "checked_out", "overdue", "returned", "rejected")
+ADMIN_NOTICES = {
+    "approved": "已核准該筆借用申請。",
+    "rejected": "已退件該筆借用申請。",
+    "checked_out": "已註記領用借出。",
+    "returned": "已確認註記歸還。",
+    "equipment_updated": "已更新設備總庫存數量。",
+}
+
+
+def is_mandatory_key(equipment: Equipment) -> bool:
+    return equipment.code == KEY_EQUIPMENT_CODE
+
+
+def to_taipei(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(TAIPEI)
+
+
+def verify_csrf(request: Request, csrf_token: str) -> None:
+    session_token = getattr(request.state, "csrf_token", None)
+    if not session_token or not secrets.compare_digest(csrf_token, session_token):
+        raise HTTPException(status_code=403, detail="表單驗證失敗，請重新操作")
+
+
+def get_booking_status(booking: Booking, now: datetime | None = None) -> tuple[str, str]:
+    current = now or datetime.now(TAIPEI)
+    if booking.status == "pending":
+        return "審核中", "pending"
+    if booking.status == "approved":
+        return "已登記", "approved"
+    if booking.status == "checked_out":
+        if to_taipei(booking.ends_at) < current:
+            return "尚未歸還", "overdue"
+        return "借用中", "checked-out"
+    if booking.status == "returned":
+        return "已歸還", "returned"
+    if booking.status == "rejected":
+        return "不通過", "rejected"
+    if booking.status == "expired":
+        return "已逾期", "expired"
+    return "未知狀態", "returned"
+
+
+def expire_uncollected_bookings(db: Db) -> None:
+    db.execute(
+        update(Booking)
+        .where(
+            Booking.status == "approved",
+            Booking.ends_at <= datetime.now(timezone.utc),
+        )
+        .values(status="expired")
+    )
+    db.commit()
+
+
+def load_equipment_by_booking(db: Db, booking_ids: list[int]) -> dict[int, list[str]]:
+    equipment_by_booking: dict[int, list[str]] = {bid: [] for bid in booking_ids}
+    if not booking_ids:
+        return equipment_by_booking
+    rows = db.execute(
+        select(BookingItem.booking_id, Equipment.name, BookingItem.quantity)
+        .join(Equipment, BookingItem.equipment_id == Equipment.id)
+        .where(BookingItem.booking_id.in_(booking_ids))
+        .order_by(Equipment.id)
+    ).all()
+    for booking_id, equipment_name, quantity in rows:
+        equipment_by_booking[booking_id].append(f"{equipment_name} × {quantity}")
+    return equipment_by_booking
+
+
+def get_equipment_availability(db: Db, starts_at: datetime, ends_at: datetime) -> list[dict]:
+    equipment_list = db.scalars(select(Equipment).order_by(Equipment.id)).all()
+    reserved_rows = db.execute(
+        select(
+            BookingItem.equipment_id,
+            func.coalesce(func.sum(BookingItem.quantity), 0),
+        )
+        .join(Booking, BookingItem.booking_id == Booking.id)
+        .where(
+            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+            Booking.starts_at < ends_at,
+            Booking.ends_at > starts_at,
+        )
+        .group_by(BookingItem.equipment_id)
+    ).all()
+    reserved_map = {eq_id: int(qty) for eq_id, qty in reserved_rows}
+
+    items = []
+    for eq in equipment_list:
+        if is_mandatory_key(eq):
+            items.append({
+                "id": eq.id,
+                "code": eq.code,
+                "name": eq.name,
+                "mandatory": True,
+                "total_quantity": 1,
+                "reserved_quantity": 0,
+                "remaining_quantity": 1,
+            })
+        else:
+            reserved = reserved_map.get(eq.id, 0)
+            remaining = max(0, eq.total_quantity - reserved)
+            items.append({
+                "id": eq.id,
+                "code": eq.code,
+                "name": eq.name,
+                "mandatory": False,
+                "total_quantity": eq.total_quantity,
+                "reserved_quantity": reserved,
+                "remaining_quantity": remaining,
+            })
+    return items
+
+
+def pending_booking_count(db: Db, user: User) -> int:
+    if user.role != "admin":
+        return 0
+    return db.scalar(select(func.count(Booking.id)).where(Booking.status == "pending")) or 0
+
+
+def parse_week_bounds(week: date | None) -> tuple[date, date, date, datetime, datetime]:
+    today = datetime.now(TAIPEI).date()
+    selected = week or today
+    if not 1900 <= selected.year <= 9998:
+        raise HTTPException(status_code=422, detail="日期超出可用範圍")
+    week_start = selected - timedelta(days=selected.weekday())
+    week_end = week_start + timedelta(days=7)
+    start_utc = datetime.combine(week_start, time.min, tzinfo=TAIPEI).astimezone(timezone.utc)
+    end_utc = datetime.combine(week_end, time.min, tzinfo=TAIPEI).astimezone(timezone.utc)
+    return today, week_start, week_end, start_utc, end_utc
+
+
+def admin_redirect_url(
+    notice: str,
+    status_filter: str = "all",
+    room_filter: str = "",
+    week_filter: str = "",
+    q_filter: str = "",
+) -> str:
+    params: dict[str, str] = {"notice": notice}
+    if status_filter in ADMIN_STATUS_FILTERS and status_filter != "all":
+        params["status"] = status_filter
+    if room_filter.isascii() and room_filter.isdecimal():
+        params["room_id"] = room_filter
+    if week_filter:
+        try:
+            date.fromisoformat(week_filter)
+            params["week"] = week_filter
+        except ValueError:
+            pass
+    if q_filter.strip():
+        params["q"] = q_filter.strip()
+    return f"/bookings/admin?{urlencode(params)}"
+
+
+def matches_admin_search(
+    query_lower: str,
+    booking: Booking,
+    room: Room,
+    applicant: User,
+    equipment_names: list[str],
+) -> bool:
+    if not query_lower:
+        return True
+    haystacks = (
+        applicant.display_name,
+        applicant.email,
+        room.code,
+        room.name,
+        booking.purpose or "",
+        booking.review_note or "",
+        booking.return_note or "",
+        *equipment_names,
+    )
+    return any(query_lower in value.lower() for value in haystacks)
+
+
+def render_admin_overview(
+    request: Request,
+    user: User,
+    db: Db,
+    *,
+    status: str = "all",
+    room_id: str | None = None,
+    week: str | None = None,
+    q: str = "",
+    notice: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+):
+    expire_uncollected_bookings(db)
+    status_filter = status if status in ADMIN_STATUS_FILTERS else "all"
+    selected_room_id: int | None = None
+    if room_id and room_id.isascii() and room_id.isdecimal():
+        selected_room_id = int(room_id)
+
+    selected_week: date | None = None
+    if week:
+        try:
+            selected_week = date.fromisoformat(week)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="週次日期格式無效") from exc
+
+    search_query = q.strip()
+    search_lower = search_query.lower()
+
+    rooms = db.scalars(
+        select(Room).where(Room.active.is_(True)).order_by(Room.floor, Room.code)
+    ).all()
+    shared_equipment = db.scalars(
+        select(Equipment)
+        .where(Equipment.code != KEY_EQUIPMENT_CODE)
+        .order_by(Equipment.id)
+    ).all()
+
+    Reviewer = aliased(User)
+    query = (
+        select(Booking, Room, User, Reviewer)
+        .join(Room, Booking.room_id == Room.id)
+        .join(User, Booking.requester_id == User.id)
+        .outerjoin(Reviewer, Booking.reviewed_by_id == Reviewer.id)
+    )
+
+    if selected_room_id is not None:
+        query = query.where(Booking.room_id == selected_room_id)
+
+    week_start: date | None = None
+    week_end: date | None = None
+    if selected_week is not None:
+        _, week_start, week_end, start_utc, end_utc = parse_week_bounds(selected_week)
+        query = query.where(Booking.starts_at < end_utc, Booking.ends_at > start_utc)
+
+    results = db.execute(
+        query.order_by(Booking.starts_at.desc(), Booking.id.desc())
+    ).all()
+
+    equipment_by_booking = load_equipment_by_booking(
+        db, [booking.id for booking, *_ in results]
+    )
+
+    now = datetime.now(TAIPEI)
+    counts = {
+        "pending": 0,
+        "approved": 0,
+        "checked_out": 0,
+        "overdue": 0,
+    }
+
+    filtered_results = []
+    for booking, room, applicant, reviewer in results:
+        equipment_names = equipment_by_booking[booking.id]
+        if not matches_admin_search(search_lower, booking, room, applicant, equipment_names):
+            continue
+
+        display_status, status_slug = get_booking_status(booking, now)
+        if booking.status == "pending":
+            counts["pending"] += 1
+        elif booking.status == "approved":
+            counts["approved"] += 1
+        elif booking.status == "checked_out":
+            counts["checked_out"] += 1
+            if status_slug == "overdue":
+                counts["overdue"] += 1
+
+        if status_filter == "all":
+            matched = True
+        elif status_filter == "overdue":
+            matched = status_slug == "overdue"
+        elif status_filter == "rejected":
+            matched = booking.status in ("rejected", "expired")
+        else:
+            matched = booking.status == status_filter
+
+        if matched:
+            filtered_results.append(
+                (booking, room, applicant, reviewer, equipment_names, display_status, status_slug)
+            )
+
+    booking_rows = [
+        {
+            "booking": booking,
+            "room": room,
+            "applicant": applicant,
+            "reviewer": reviewer,
+            "starts_at": to_taipei(booking.starts_at),
+            "ends_at": to_taipei(booking.ends_at),
+            "reviewed_at": to_taipei(booking.reviewed_at) if booking.reviewed_at else None,
+            "checked_out_at": to_taipei(booking.checked_out_at) if booking.checked_out_at else None,
+            "returned_at": to_taipei(booking.returned_at) if booking.returned_at else None,
+            "equipment_names": equipment_names,
+            "display_status": display_status,
+            "status_class": status_slug,
+        }
+        for booking, room, applicant, reviewer, equipment_names, display_status, status_slug in filtered_results
+    ]
+
+    return templates.TemplateResponse(
+        request,
+        "bookings/admin_overview.html",
+        {
+            "user": user,
+            "rooms": rooms,
+            "shared_equipment": shared_equipment,
+            "booking_rows": booking_rows,
+            "counts": counts,
+            "pending_count": pending_booking_count(db, user),
+            "status_filter": status_filter,
+            "selected_room_id": selected_room_id,
+            "selected_week": selected_week,
+            "search_query": search_query,
+            "week_start": week_start,
+            "week_end": week_end - timedelta(days=1) if week_end else None,
+            "notice_message": ADMIN_NOTICES.get(notice or "", ""),
+            "error_message": error or "",
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/bookings")
+def booking_index(request: Request, user: CurrentUser, db: Db):
+    room = db.scalar(
+        select(Room)
+        .where(Room.active.is_(True))
+        .order_by(Room.floor, Room.code)
+        .limit(1)
+    )
+    if room is not None:
+        return RedirectResponse(url=f"/bookings/{room.id}", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "bookings/empty.html",
+        {
+            "user": user,
+            "pending_count": pending_booking_count(db, user),
+        },
+    )
+
+
+@router.get("/bookings/equipment-availability")
+def equipment_availability(
+    _user: CurrentUser,
+    db: Db,
+    booking_date: date,
+    start_time: time,
+    end_time: time,
+):
+    if start_time >= end_time:
+        raise HTTPException(status_code=400, detail="結束時間必須晚於開始時間")
+    starts_at = datetime.combine(booking_date, start_time, tzinfo=TAIPEI).astimezone(timezone.utc)
+    ends_at = datetime.combine(booking_date, end_time, tzinfo=TAIPEI).astimezone(timezone.utc)
+    return {"items": get_equipment_availability(db, starts_at, ends_at)}
+
+
+@router.get("/bookings/admin")
+def booking_admin_overview(
+    request: Request,
+    user: Admin,
+    db: Db,
+    status: str = "all",
+    room_id: str | None = None,
+    week: str | None = None,
+    q: str = "",
+    notice: str | None = None,
+):
+    return render_admin_overview(
+        request,
+        user,
+        db,
+        status=status,
+        room_id=room_id,
+        week=week,
+        q=q,
+        notice=notice,
+    )
+
+
+@router.post("/bookings/admin/equipment/{equipment_id:int}/quantity")
+def admin_update_equipment_quantity(
+    request: Request,
+    equipment_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    total_quantity: int = Form(...),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    equipment = db.get(Equipment, equipment_id)
+    if equipment is None:
+        raise HTTPException(status_code=404, detail="找不到此物品")
+    if is_mandatory_key(equipment):
+        raise HTTPException(status_code=400, detail="教室鑰匙隨教室固定提供，不需設定庫存數量")
+    if not 1 <= total_quantity <= 999:
+        return render_admin_overview(
+            request,
+            user,
+            db,
+            status=status_filter,
+            room_id=room_filter or None,
+            week=week_filter or None,
+            q=q_filter,
+            error="設備總庫存數量必須介於 1 到 999 之間。",
+            status_code=400,
+        )
+
+    equipment.total_quantity = total_quantity
+    db.commit()
+    return RedirectResponse(
+        url=admin_redirect_url("equipment_updated", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.post("/bookings/admin/{booking_id:int}/approve")
+def booking_approve(
+    request: Request,
+    booking_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    review_note: str = Form(default=""),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="找不到借用申請")
+    if booking.status != "pending":
+        raise HTTPException(status_code=400, detail="只有審核中的申請可以核准")
+
+    conflict = db.scalar(
+        select(Booking.id)
+        .where(
+            Booking.id != booking.id,
+            Booking.room_id == booking.room_id,
+            Booking.status.in_(("approved", "checked_out")),
+            Booking.starts_at < booking.ends_at,
+            Booking.ends_at > booking.starts_at,
+        )
+        .limit(1)
+    )
+    if conflict is not None:
+        raise HTTPException(status_code=400, detail="此時段已有已核准或借用中的紀錄")
+
+    booking.status = "approved"
+    booking.review_note = review_note.strip() or None
+    booking.reviewed_by_id = user.id
+    booking.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return RedirectResponse(
+        url=admin_redirect_url("approved", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.post("/bookings/admin/{booking_id:int}/reject")
+def booking_reject(
+    request: Request,
+    booking_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    review_note: str = Form(default=""),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="找不到借用申請")
+    if booking.status != "pending":
+        raise HTTPException(status_code=400, detail="只有審核中的申請可以退件")
+
+    note = review_note.strip()
+    if not note:
+        return render_admin_overview(
+            request,
+            user,
+            db,
+            status=status_filter,
+            room_id=room_filter or None,
+            week=week_filter or None,
+            q=q_filter,
+            error="退件時必須填寫審核說明，讓申請人了解退回原因。",
+            status_code=400,
+        )
+
+    booking.status = "rejected"
+    booking.review_note = note
+    booking.reviewed_by_id = user.id
+    booking.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return RedirectResponse(
+        url=admin_redirect_url("rejected", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.post("/bookings/admin/{booking_id:int}/checkout")
+def booking_checkout(
+    request: Request,
+    booking_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    expire_uncollected_bookings(db)
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="找不到借用申請")
+    if booking.status != "approved":
+        raise HTTPException(status_code=400, detail="只有已核准的借用可以註記借出")
+
+    booking.status = "checked_out"
+    booking.checked_out_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return RedirectResponse(
+        url=admin_redirect_url("checked_out", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.post("/bookings/admin/{booking_id:int}/return")
+def booking_return(
+    request: Request,
+    booking_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    return_note: str = Form(default=""),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="找不到借用申請")
+    if booking.status != "checked_out":
+        raise HTTPException(status_code=400, detail="只有借用中的紀錄可以註記歸還")
+
+    booking.status = "returned"
+    booking.returned_at = datetime.now(timezone.utc)
+    booking.return_note = return_note.strip() or None
+    db.commit()
+
+    return RedirectResponse(
+        url=admin_redirect_url("returned", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.get("/bookings/mine")
+def booking_mine(request: Request, user: CurrentUser, db: Db):
+    expire_uncollected_bookings(db)
+    Reviewer = aliased(User)
+    rows = db.execute(
+        select(Booking, Room, Reviewer)
+        .join(Room, Booking.room_id == Room.id)
+        .outerjoin(Reviewer, Booking.reviewed_by_id == Reviewer.id)
+        .where(Booking.requester_id == user.id)
+        .order_by(Booking.starts_at.desc(), Booking.id.desc())
+    ).all()
+
+    equipment_by_booking = load_equipment_by_booking(
+        db, [booking.id for booking, _room, _reviewer in rows]
+    )
+
+    now = datetime.now(TAIPEI)
+    booking_rows = []
+    for booking, room, reviewer in rows:
+        display_status, status_slug = get_booking_status(booking, now)
+        booking_rows.append({
+            "booking": booking,
+            "room": room,
+            "reviewer": reviewer,
+            "equipment_names": equipment_by_booking[booking.id],
+            "display_status": display_status,
+            "status_slug": status_slug,
+            "starts_at": to_taipei(booking.starts_at),
+            "ends_at": to_taipei(booking.ends_at),
+            "reviewed_at": to_taipei(booking.reviewed_at) if booking.reviewed_at else None,
+            "checked_out_at": to_taipei(booking.checked_out_at) if booking.checked_out_at else None,
+            "returned_at": to_taipei(booking.returned_at) if booking.returned_at else None,
+        })
+
+    return templates.TemplateResponse(
+        request,
+        "bookings/mine.html",
+        {
+            "user": user,
+            "booking_rows": booking_rows,
+            "pending_count": pending_booking_count(db, user),
+        },
+    )
+
+
+@router.get("/bookings/{room_id:int}")
+def booking_week(
+    request: Request,
+    room_id: int,
+    user: CurrentUser,
+    db: Db,
+    week: date | None = None,
+):
+    expire_uncollected_bookings(db)
+    room = db.get(Room, room_id)
+    if room is None or not room.active:
+        raise HTTPException(status_code=404, detail="找不到這間教室")
+
+    rooms = db.scalars(
+        select(Room).where(Room.active.is_(True)).order_by(Room.floor, Room.code)
+    ).all()
+    equipment_list = db.scalars(select(Equipment).order_by(Equipment.id)).all()
+
+    today, week_start, week_end, week_start_utc, week_end_utc = parse_week_bounds(week)
+    is_admin = user.role == "admin"
+    calendar_days = [week_start + timedelta(days=i) for i in range(7)]
+    start_utc, end_utc = week_start_utc, week_end_utc
+
+    bookings = db.scalars(
+        select(Booking)
+        .where(
+            Booking.room_id == room_id,
+            Booking.starts_at < end_utc,
+            Booking.ends_at > start_utc,
+            Booking.status.in_(CALENDAR_BOOKING_STATUSES),
+        )
+        .order_by(Booking.starts_at)
+    ).all()
+
+    now = datetime.now(TAIPEI)
+    admin_details: dict[int, dict] = {}
+    if is_admin and bookings:
+        person_ids = {booking.requester_id for booking in bookings}
+        person_ids.update(booking.reviewed_by_id for booking in bookings if booking.reviewed_by_id)
+        people = {
+            person.id: person
+            for person in db.scalars(select(User).where(User.id.in_(person_ids))).all()
+        }
+        equipment_by_booking = load_equipment_by_booking(db, [booking.id for booking in bookings])
+        for booking in bookings:
+            applicant = people.get(booking.requester_id)
+            reviewer = people.get(booking.reviewed_by_id) if booking.reviewed_by_id else None
+            display_status, status_slug = get_booking_status(booking, now)
+            admin_details[booking.id] = {
+                "applicant_name": applicant.display_name if applicant else "未知申請人",
+                "applicant_email": applicant.email if applicant else "",
+                "purpose": booking.purpose or "未填寫",
+                "equipment_names": equipment_by_booking.get(booking.id, []),
+                "reviewer_name": reviewer.display_name if reviewer else "",
+                "review_note": booking.review_note or "",
+                "display_status": display_status,
+                "status_slug": status_slug,
+            }
+    calendar_columns = []
+
+    for day in calendar_days:
+        day_start = datetime.combine(day, time.min, tzinfo=TAIPEI)
+        opening_time = day_start.replace(hour=8)
+        closing_time = day_start.replace(hour=17)
+
+        day_bookings = []
+        for booking in bookings:
+            starts_at = to_taipei(booking.starts_at)
+            ends_at = to_taipei(booking.ends_at)
+
+            if starts_at >= closing_time or ends_at <= opening_time:
+                continue
+
+            visible_start = max(starts_at, opening_time)
+            visible_end = min(ends_at, closing_time)
+            if visible_start >= visible_end:
+                continue
+
+            details = admin_details.get(booking.id, {})
+            if is_admin:
+                display_status = details["display_status"]
+            elif booking.status == "pending":
+                display_status = "審核中"
+            elif booking.status == "checked_out" and ends_at < now:
+                display_status = "尚未歸還"
+            elif booking.status == "returned":
+                display_status = "已歸還"
+            else:
+                display_status = "已借用"
+
+            top_px = (visible_start - opening_time).total_seconds() / 60
+            height_px = (visible_end - visible_start).total_seconds() / 60
+
+            day_bookings.append({
+                "id": booking.id,
+                "top_px": round(top_px, 2),
+                "height_px": round(height_px, 2),
+                "starts_at": visible_start,
+                "ends_at": visible_end,
+                "display_status": display_status,
+                "status": booking.status,
+                **details,
+            })
+
+        calendar_columns.append({"day": day, "bookings": day_bookings})
+
+    return templates.TemplateResponse(
+        request,
+        "bookings/week.html",
+        {
+            "room": room,
+            "rooms": rooms,
+            "user": user,
+            "equipment_list": equipment_list,
+            "key_code": KEY_EQUIPMENT_CODE,
+            "today": today,
+            "week_start": week_start,
+            "week_end": week_end - timedelta(days=1),
+            "calendar_days": calendar_days,
+            "calendar_columns": calendar_columns,
+            "is_admin": is_admin,
+            "hour_marks": range(8, 18),
+            "previous_week": week_start - timedelta(days=7),
+            "next_week": week_start + timedelta(days=7),
+            "current_week": today - timedelta(days=today.weekday()),
+            "submitted": request.query_params.get("submitted") == "1",
+            "auto_approved": request.query_params.get("auto_approved") == "1",
+            "pending_count": pending_booking_count(db, user),
+        },
+    )
+
+
+@router.post("/bookings/{room_id:int}/apply")
+async def booking_apply(
+    request: Request,
+    room_id: int,
+    user: CurrentUser,
+    db: Db,
+    csrf_token: str = Form(...),
+    booking_date: date = Form(...),
+    start_time: time = Form(...),
+    end_time: time = Form(...),
+    purpose: str = Form(...),
+):
+    modal_request = request.headers.get("x-requested-with") == "XMLHttpRequest"
+    room = db.get(Room, room_id)
+    if room is None or not room.active:
+        raise HTTPException(status_code=404, detail="找不到這間教室")
+
+    verify_csrf(request, csrf_token)
+    form_data = await request.form()
+    equipment_list = db.scalars(select(Equipment).order_by(Equipment.id)).all()
+    equipment_by_id = {eq.id: eq for eq in equipment_list}
+
+    parsed_quantities: dict[int, int] = {}
+    checkbox_ids: set[int] = set()
+    invalid_qty = False
+
+    for raw_id in form_data.getlist("equipment_ids"):
+        raw_str = str(raw_id)
+        if not raw_str.isascii() or not raw_str.isdecimal():
+            invalid_qty = True
+            break
+        eid = int(raw_str)
+        if eid not in equipment_by_id:
+            invalid_qty = True
+            break
+        checkbox_ids.add(eid)
+
+    for eq in equipment_list:
+        if is_mandatory_key(eq):
+            parsed_quantities[eq.id] = 1
+            continue
+        raw_qty = form_data.get(f"qty_{eq.id}")
+        if raw_qty is not None and str(raw_qty).strip() != "":
+            qty_str = str(raw_qty).strip()
+            if not qty_str.isascii() or not qty_str.isdecimal():
+                invalid_qty = True
+                break
+            qty = int(qty_str)
+        elif eq.id in checkbox_ids:
+            qty = 1
+        else:
+            qty = 0
+        if qty > 0:
+            parsed_quantities[eq.id] = qty
+
+    def fail(message: str):
+        return JSONResponse({"error": message}, status_code=400)
+
+    if invalid_qty:
+        return fail("設備資料或數量格式有誤，請重新選擇")
+
+    now = datetime.now(TAIPEI)
+    today = now.date()
+    if booking_date < today:
+        return fail("不能申請今日以前的日期")
+    if start_time >= end_time:
+        return fail("結束時間必須晚於開始時間")
+    if start_time < time(8, 0) or end_time > time(17, 0):
+        return fail("不在開放借用時間內（08:00～17:00）")
+    if not purpose.strip():
+        return fail("請填寫借用用途")
+
+    starts_at_local = datetime.combine(booking_date, start_time, tzinfo=TAIPEI)
+    if starts_at_local <= now:
+        return fail("不能申請已過去的時段")
+
+    starts_at = starts_at_local.astimezone(timezone.utc)
+    ends_at = datetime.combine(booking_date, end_time, tzinfo=TAIPEI).astimezone(timezone.utc)
+
+    overlapping_booking = db.scalar(
+        select(Booking.id)
+        .where(
+            Booking.room_id == room_id,
+            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+            Booking.starts_at < ends_at,
+            Booking.ends_at > starts_at,
+        )
+        .limit(1)
+    )
+    if overlapping_booking is not None:
+        return fail("此時段已有其他借用申請，請選擇其他時間")
+
+    availability = {item["id"]: item for item in get_equipment_availability(db, starts_at, ends_at)}
+    for eid, qty in parsed_quantities.items():
+        info = availability.get(eid)
+        if info is None:
+            return fail("設備資料有誤，請重新選擇")
+        if not info["mandatory"] and qty > info["remaining_quantity"]:
+            return fail(
+                f"「{info['name']}」在該時段僅剩 {info['remaining_quantity']} 個，無法借用 {qty} 個"
+            )
+
+    now_utc = datetime.now(timezone.utc)
+    is_admin = user.role == "admin"
+    booking = Booking(
+        room_id=room_id,
+        requester_id=user.id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        status="approved" if is_admin else "pending",
+        purpose=purpose.strip(),
+        reviewed_by_id=user.id if is_admin else None,
+        reviewed_at=now_utc if is_admin else None,
+        review_note="管理員申請自動通過" if is_admin else None,
+    )
+    db.add(booking)
+    db.flush()
+
+    for eid, qty in parsed_quantities.items():
+        db.add(BookingItem(booking_id=booking.id, equipment_id=eid, quantity=qty))
+
+    db.commit()
+
+    redirect_url = f"/bookings/{room_id}?week={booking_date}&submitted=1"
+    if is_admin:
+        redirect_url += "&auto_approved=1"
+    if modal_request:
+        return JSONResponse({"redirect_url": redirect_url})
+    return RedirectResponse(url=redirect_url, status_code=303)
