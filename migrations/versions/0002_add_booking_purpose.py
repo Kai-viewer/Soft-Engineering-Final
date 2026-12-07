@@ -25,22 +25,22 @@ def upgrade() -> None:
         'booking_items',
         sa.Column('quantity', sa.Integer(), server_default='1', nullable=False)
     )
-    op.drop_constraint('ck_bookings_status', 'bookings', type_='check')
-    op.create_check_constraint(
-        'ck_bookings_status',
-        'bookings',
-        "status IN ('pending', 'approved', 'rejected', 'expired', 'checked_out', 'returned')",
-    )
+    with op.batch_alter_table('bookings') as batch_op:
+        batch_op.drop_constraint('ck_bookings_status', type_='check')
+        batch_op.create_check_constraint(
+            'ck_bookings_status',
+            "status IN ('pending', 'approved', 'rejected', 'expired', 'checked_out', 'returned')",
+        )
 
 
 def downgrade() -> None:
-    op.drop_constraint('ck_bookings_status', 'bookings', type_='check')
-    op.create_check_constraint(
-        'ck_bookings_status',
-        'bookings',
-        "status IN ('pending', 'approved', 'rejected', 'checked_out', 'returned')",
-    )
-    op.execute("ALTER TABLE booking_items DROP COLUMN IF EXISTS quantity")
-    op.execute("ALTER TABLE equipment DROP COLUMN IF EXISTS total_quantity")
-    op.execute("ALTER TABLE bookings DROP COLUMN IF EXISTS return_note")
-    op.execute("ALTER TABLE bookings DROP COLUMN IF EXISTS purpose")
+    with op.batch_alter_table('bookings') as batch_op:
+        batch_op.drop_constraint('ck_bookings_status', type_='check')
+        batch_op.create_check_constraint(
+            'ck_bookings_status',
+            "status IN ('pending', 'approved', 'rejected', 'checked_out', 'returned')",
+        )
+    op.drop_column("booking_items", "quantity")
+    op.drop_column("equipment", "total_quantity")
+    op.drop_column("bookings", "return_note")
+    op.drop_column("bookings", "purpose")

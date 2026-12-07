@@ -40,10 +40,11 @@ uv sync --locked
 docker compose up -d --wait db
 uv run --locked alembic upgrade head
 uv run --locked python -m app.seed
+uv run --locked python -m app.spaces.seed
 uv run --locked uvicorn app.main:app --reload
 ```
 
-Alembic 建立資料表。接著 seed 匯入測試帳號、教室和借用紀錄。啟動後可開啟 [網站首頁](http://127.0.0.1:8000/)、[登入頁](http://127.0.0.1:8000/login) 或 [Swagger API 文件](http://127.0.0.1:8000/docs)。
+Alembic 建立資料表。app.seed 匯入測試帳號、示範教室和借用紀錄。app.spaces.seed 匯入管院空間資料、平面圖與教室位置。啟動後可開啟 [網站首頁](http://127.0.0.1:8000/)、[登入頁](http://127.0.0.1:8000/login) 或 [Swagger API 文件](http://127.0.0.1:8000/docs)。
 
 如果 8000 已被占用，啟動網站時可加上 `--port 8001`，並改用 [8001 埠的網站首頁](http://127.0.0.1:8001/)。
 

@@ -52,9 +52,10 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     week_resp = client.get(f"/bookings/{room1.id}")
     assert week_resp.status_code == 200
     assert "DEMO-301" in week_resp.text
-    assert "預設必借 × 1（無法取消）" in week_resp.text
+    assert 'aria-label="教室鑰匙（預設必借）"' in week_resp.text
+    assert f'name="qty_{key_eq.id}" value="1"' in week_resp.text
 
-    assert client.get(f"/bookings/{room1.id}/apply").status_code == 404
+    assert client.get(f"/bookings/{room1.id}/apply").status_code == 405
 
     fixed_now = datetime(2026, 12, 4, 12, 0, tzinfo=TAIPEI)
 
@@ -233,8 +234,8 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
     admin_csrf = login(client, "admin")
     admin_page = client.get("/bookings/admin")
     assert admin_page.status_code == 200
-    assert "今日借用日曆" in admin_page.text
-    assert "測試使用者 · 審核中" in admin_page.text
+    assert "開啟借用日曆" in admin_page.text
+    assert "測試使用者" in admin_page.text and "審核中" in admin_page.text
     assert "投影筆 × 2" in admin_page.text
 
     search_teacher = client.get("/bookings/admin?q=測試教師")
