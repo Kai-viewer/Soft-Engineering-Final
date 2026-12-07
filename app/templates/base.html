@@ -13,7 +13,15 @@
   <header class="bar">
     <div class="shell header">
       <a class="brand" href="/">管院空間管理</a>
-      <nav aria-label="主要功能"><a href="/scheduling">課程排課</a></nav>
+      <nav aria-label="主要功能">
+        {% if user and user.role == 'admin' %}
+          <a href="/admin/rooms">教室管理</a>
+        {% else %}
+          <a href="/rooms">空間查詢</a>
+        {% endif %}
+        <a href="{{ '/bookings' if user else '/login' }}">空間借用</a>
+        <a href="/scheduling">課程排課</a>
+      </nav>
       {% if user %}
         <form action="/logout" method="post" class="account">
           <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">

@@ -52,11 +52,10 @@
     <div class="online">
       <h3>線上預約</h3>
       {% if user %}
-        <p class="small">線上預約由預約借用模組提供（開發中）。</p>
-        <button type="button" disabled>預約此空間</button>
+        <a class="secondary" href="/bookings/{{ room.id }}">查看借用週曆</a>
       {% else %}
         <p class="small">線上預約需要已通過審核的帳號。</p>
-        <a class="secondary" href="/login">登入後預約</a>
+        <a class="secondary" href="/login?booking_room={{ room.id }}">登入後預約</a>
       {% endif %}
     </div>
     {% endif %}
