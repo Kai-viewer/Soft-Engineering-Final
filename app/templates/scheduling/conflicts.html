@@ -1,9 +1,9 @@
 {% extends "scheduling/layout.html" %}
-{% block heading %}衝突清單{% endblock %}
+{% block heading %}衝突清單{% if pairs %}<span class="schedule-conflict-count">{{ pairs|length }}</span>{% endif %}{% endblock %}
 {% macro course_cell(course, info) %}
   <a href="/scheduling/courses/{{ course.id }}/edit">{{ course.title }}</a>
   <div>{{ course.starts_at|local_time }} 至 {{ course.ends_at|local_time }}</div>
-  <div>{{ info[0] }} · {{ info[1] }} {{ info[2] }} · {{ statuses[course.status] }}</div>
+  <div>{{ info[0] }} · {{ info[1] }} {{ info[2] }} · <span class="schedule-badge schedule-badge-{{ course.status }}">{{ statuses[course.status] }}</span></div>
 {% endmacro %}
 {% block schedule_content %}
 <p>同一間教室或同一位教師的重疊時段。清單包含待確認及已確認的課程。</p>
@@ -13,7 +13,7 @@
       <thead><tr><th scope="col">衝突原因</th><th scope="col">課程</th><th scope="col">重疊課程</th></tr></thead>
       <tbody>
         {% for first, second in pairs %}
-          <tr>
+          <tr style="--i: {{ loop.index0 }}">
             <th scope="row" class="schedule-conflict">
               {% if first.room_id == second.room_id %}<div>同一教室</div>{% endif %}
               {% if first.teacher_id == second.teacher_id %}<div>同一教師</div>{% endif %}
