@@ -4,28 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{% block title %}首頁{% endblock %}｜管院空間管理</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='site.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='site.css') }}?v=ui-2">
   {% block head %}{% endblock %}
 </head>
 <body>
   <a class="skip" href="#content">跳至主要內容</a>
   {% set user = request.state.user | default(none) %}
+  {% set path = request.url.path %}
+  {% set role_names = {'admin': '管理員', 'teacher': '教師', 'member': '一般使用者'} %}
   <header class="bar">
     <div class="shell header">
-      <a class="brand" href="/">管院空間管理</a>
-      <nav aria-label="主要功能">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">管</span>管院空間管理</a>
+      <nav class="site-nav" aria-label="主要功能">
         {% if user and user.role == 'admin' %}
-          <a href="/admin/rooms">教室管理</a>
+          <a href="/admin/rooms"{% if path.startswith('/admin') or path.startswith('/rooms') %} aria-current="page"{% endif %}>教室管理</a>
         {% else %}
-          <a href="/rooms">空間查詢</a>
+          <a href="/rooms"{% if path.startswith('/rooms') %} aria-current="page"{% endif %}>空間查詢</a>
         {% endif %}
-        <a href="{{ '/bookings' if user else '/login' }}">空間借用</a>
-        <a href="/scheduling">課程排課</a>
+        <a href="{{ '/bookings' if user else '/login' }}"{% if path.startswith('/bookings') %} aria-current="page"{% endif %}>空間借用</a>
+        <a href="/scheduling"{% if path.startswith('/scheduling') %} aria-current="page"{% endif %}>課程排課</a>
       </nav>
       {% if user %}
         <form action="/logout" method="post" class="account">
           <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
-          <span>{{ user.display_name }}</span>
+          <span class="account-user">
+            <span class="avatar" aria-hidden="true">{{ user.display_name[:1] }}</span>
+            <span class="account-name">{{ user.display_name }}</span>
+            <span class="role-badge">{{ role_names.get(user.role, user.role) }}</span>
+          </span>
           <button class="secondary" type="submit">登出</button>
         </form>
       {% else %}
@@ -36,5 +42,8 @@
   <main id="content" class="shell">
     {% block content %}{% endblock %}
   </main>
+  <footer class="site-footer">
+    <div class="shell"><p>管院空間管理 · 空間查詢、借用與課程排課</p></div>
+  </footer>
 </body>
 </html>
