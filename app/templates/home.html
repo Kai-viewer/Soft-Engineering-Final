@@ -1,11 +1,48 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="intro">
+{% set user = request.state.user | default(none) %}
+<section class="hero">
+  <span class="hero-eyebrow">管理學院</span>
   <h1>管院空間與排課</h1>
-  {% if request.state.user and request.state.user.role == 'admin' %}
-  <p><a class="secondary" href="/admin/rooms">教室管理</a></p>
-  {% else %}
-  <p><a class="secondary" href="/rooms">空間查詢</a></p>
-  {% endif %}
+  <p>{% if user %}{{ user.display_name }}，歡迎回來。{% endif %}查詢教室與設備、線上申請借用、安排課程時段，都在同一個地方完成。</p>
+  <div class="hero-actions">
+    {% if user and user.role == 'admin' %}
+      <a class="secondary hero-cta" href="/admin/rooms">教室管理</a>
+    {% else %}
+      <a class="secondary hero-cta" href="/rooms">空間查詢</a>
+    {% endif %}
+    {% if not user %}
+      <a class="secondary hero-ghost" href="/login">登入</a>
+    {% endif %}
+  </div>
 </section>
+<div class="feature-grid">
+  {% if user and user.role == 'admin' %}
+  <a class="feature-card" href="/admin/rooms" style="--i: 0">
+    <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg></span>
+    <h2>教室管理</h2>
+    <p>新增、修改教室資料，上傳 360° 照片與標記樓層位置。</p>
+    <span class="feature-more">前往管理</span>
+  </a>
+  {% else %}
+  <a class="feature-card" href="/rooms" style="--i: 0">
+    <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+    <h2>空間查詢</h2>
+    <p>依大樓、樓層、容納人數與設備找教室，查看平面圖和 360° 全景。</p>
+    <span class="feature-more">開始查詢</span>
+  </a>
+  {% endif %}
+  <a class="feature-card" href="{{ '/bookings' if user else '/login' }}" style="--i: 1">
+    <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/><path d="m9 16 2 2 4-4"/></svg></span>
+    <h2>空間借用</h2>
+    <p>在週曆上挑選時段，申請借用教室和設備，隨時查看審核進度。</p>
+    <span class="feature-more">{{ '申請借用' if user else '登入後使用' }}</span>
+  </a>
+  <a class="feature-card" href="/scheduling" style="--i: 2">
+    <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+    <h2>課程排課</h2>
+    <p>教師登記想要的時段與教室，管理員用週曆拖曳調整並檢查衝突。</p>
+    <span class="feature-more">查看週曆</span>
+  </a>
+</div>
 {% endblock %}

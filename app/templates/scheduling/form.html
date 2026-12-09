@@ -10,13 +10,14 @@
     <div class="schedule-form-row">
       <div>
         <label for="starts-at">開課日期與時間</label>
-        <input id="starts-at" type="datetime-local" name="starts_at" value="{{ fields.starts_at }}" step="1" required>
+        <input id="starts-at" type="datetime-local" name="starts_at" value="{{ fields.starts_at }}" step="60" required>
       </div>
       <div>
         <label for="ends-at">下課日期與時間</label>
-        <input id="ends-at" type="datetime-local" name="ends_at" value="{{ fields.ends_at }}" step="1" required>
+        <input id="ends-at" type="datetime-local" name="ends_at" value="{{ fields.ends_at }}" step="60" required>
       </div>
     </div>
+    <p class="schedule-duration" data-duration aria-live="polite" hidden></p>
     <label for="room-id">{{ '教室' if user.role == 'admin' else '希望使用的教室' }}</label>
     <select id="room-id" name="room_id" required>
       <option value="">選擇教室</option>

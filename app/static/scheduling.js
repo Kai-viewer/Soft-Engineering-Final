@@ -1,7 +1,52 @@
-const grid = document.querySelector("[data-schedule-grid]");
+const grid = document.querySelector("[data-first-hour]");
 const feedback = document.querySelector("#schedule-feedback");
 
+function showFeedback(message, isError) {
+  if (!feedback) return;
+  feedback.hidden = false;
+  feedback.textContent = message;
+  feedback.classList.remove("schedule-feedback-error", "schedule-feedback-out");
+  void feedback.offsetWidth;
+  if (isError) feedback.classList.add("schedule-feedback-error");
+}
+
+function hideFeedbackLater() {
+  if (!feedback || feedback.hidden) return;
+  setTimeout(() => feedback.classList.add("schedule-feedback-out"), 2500);
+  setTimeout(() => { feedback.hidden = true; }, 2900);
+}
+
+if (feedback && !feedback.hidden) hideFeedbackLater();
+
 if (grid) {
+  const firstMinute = Number(grid.dataset.firstHour) * 60;
+  const lastMinute = Number(grid.dataset.lastHour) * 60;
+
+  // Red line at the current Taipei time on today's column.
+  const todayTrack = grid.querySelector('[data-day="' + grid.dataset.today + '"]');
+  if (todayTrack) {
+    const nowLine = document.createElement("div");
+    nowLine.className = "schedule-now";
+    nowLine.setAttribute("aria-hidden", "true");
+    const taipeiClock = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    function placeNowLine() {
+      const [hour, minute] = taipeiClock.format(new Date()).split(":").map(Number);
+      const now = hour * 60 + minute;
+      if (now < firstMinute || now > lastMinute) {
+        nowLine.remove();
+        return;
+      }
+      nowLine.style.setProperty("--start", now - firstMinute);
+      if (!nowLine.parentElement) todayTrack.append(nowLine);
+    }
+    placeNowLine();
+    setInterval(placeNowLine, 60000);
+  }
+}
+
+if (grid && grid.hasAttribute("data-schedule-grid")) {
   const firstMinute = Number(grid.dataset.firstHour) * 60;
   const lastMinute = Number(grid.dataset.lastHour) * 60;
   const preview = document.createElement("div");
@@ -11,10 +56,15 @@ if (grid) {
   let drag = null;
   let saving = false;
 
+  function clearTarget() {
+    grid.querySelectorAll(".schedule-drop-target").forEach((track) => track.classList.remove("schedule-drop-target"));
+  }
+
   function clearDrag() {
     if (drag) drag.event.classList.remove("schedule-dragging");
     drag = null;
     preview.remove();
+    clearTarget();
   }
 
   function targetAt(pointer) {
@@ -52,7 +102,8 @@ if (grid) {
       (pointer.clientY - bounds.top) / bounds.height * (lastMinute - firstMinute);
     const grabOffset = Math.max(0, minuteAtPointer - Number(event.dataset.startMinute));
     drag = { event, grabOffset };
-    event.classList.add("schedule-dragging");
+    // Wait one frame so the browser's drag image keeps the normal look.
+    requestAnimationFrame(() => event.classList.add("schedule-dragging"));
     pointer.dataTransfer.effectAllowed = "move";
     pointer.dataTransfer.setData("text/plain", event.dataset.courseId);
   });
@@ -61,13 +112,18 @@ if (grid) {
     const destination = targetAt(pointer);
     if (!destination) {
       preview.remove();
+      clearTarget();
       return;
     }
     pointer.preventDefault();
     pointer.dataTransfer.dropEffect = "move";
     preview.style.setProperty("--start", destination.minute - firstMinute);
     preview.textContent = clock(destination.minute);
-    if (preview.parentElement !== destination.track) destination.track.append(preview);
+    if (preview.parentElement !== destination.track) {
+      clearTarget();
+      destination.track.classList.add("schedule-drop-target");
+      destination.track.append(preview);
+    }
   });
 
   grid.addEventListener("dragend", clearDrag);
@@ -82,8 +138,7 @@ if (grid) {
     if (startsAt === originalStart) return;
 
     saving = true;
-    feedback.hidden = false;
-    feedback.textContent = "正在儲存課程時間…";
+    showFeedback("正在儲存課程時間…", false);
     try {
       const response = await fetch("/scheduling/courses/" + courseId + "/move", {
         method: "POST",
@@ -96,10 +151,49 @@ if (grid) {
       }
       const url = new URL(window.location.href);
       url.searchParams.set("moved", "1");
+      url.searchParams.set("focus", courseId);
       window.location.assign(url);
     } catch (error) {
-      feedback.textContent = (error.message || "無法更新課程時間") + "。";
+      showFeedback((error.message || "無法更新課程時間") + "。", true);
       saving = false;
     }
   });
+}
+
+// Course form: show the length of the class while typing the times.
+const durationHint = document.querySelector("[data-duration]");
+const startsInput = document.querySelector("#starts-at");
+const endsInput = document.querySelector("#ends-at");
+
+if (durationHint && startsInput && endsInput) {
+  function updateDuration() {
+    const start = new Date(startsInput.value);
+    const end = new Date(endsInput.value);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      durationHint.hidden = true;
+      return;
+    }
+    const minutes = Math.round((end - start) / 60000);
+    const wasBad = durationHint.classList.contains("schedule-duration-bad");
+    durationHint.hidden = false;
+    if (minutes <= 0) {
+      durationHint.textContent = "下課時間早於開課時間，請確認日期與上午／下午（AM／PM）。";
+      if (!wasBad) {
+        durationHint.classList.remove("schedule-duration-bad");
+        void durationHint.offsetWidth;
+        durationHint.classList.add("schedule-duration-bad");
+      }
+      return;
+    }
+    durationHint.classList.remove("schedule-duration-bad");
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    let text = "課程長度：";
+    if (hours) text += hours + " 小時";
+    if (rest) text += (hours ? " " : "") + rest + " 分鐘";
+    durationHint.textContent = text;
+  }
+  startsInput.addEventListener("input", updateDuration);
+  endsInput.addEventListener("input", updateDuration);
+  updateDuration();
 }
