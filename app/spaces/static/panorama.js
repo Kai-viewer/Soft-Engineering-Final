@@ -8,7 +8,7 @@
     el.textContent = '無法載入全景元件（Pannellum 需要網路連線）';
     return;
   }
-  pannellum.viewer('panorama', {
+  var viewer = pannellum.viewer('panorama', {
     type: 'equirectangular',
     panorama: el.dataset.src,
     title: el.dataset.title,
@@ -16,5 +16,10 @@
     autoRotate: -2,
     showFullscreenCtrl: true,
     hfov: 100
+  });
+  viewer.on('error', function () {
+    viewer.destroy();
+    el.className = 'pano-empty';
+    el.textContent = '無法載入全景照片，請確認網路連線後重新整理';
   });
 })();

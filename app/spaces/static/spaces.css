@@ -137,6 +137,12 @@ h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
 .borrow .online { border-top: 1px solid #b9d6c1; margin-top: 1rem; padding-top: .75rem; }
 .borrow .online h3 { margin-top: 0; }
 .pano, .pano.pnlm-container { width: 100%; height: 28rem; border-radius: .6rem; overflow: hidden; background: #111; }
+.overview-pano-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .25rem; }
+.overview-pano-head h2 { margin: 0; }
+.dev-badge { display: inline-block; padding: .1rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700;
+  color: #7a4f10; background: #fdf3df; border: 1px dashed #d9a441; }
+.overview-pano .pano { margin: .5rem 0 .4rem; height: 22rem; }
+.pano-credit { margin: 0; font-size: .78rem; }
 .pano-empty { height: 10rem; display: grid; place-items: center; border: 2px dashed var(--line); border-radius: .6rem;
   color: var(--muted); background: var(--canvas); }
 

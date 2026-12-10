@@ -62,16 +62,14 @@
   </aside>
 </div>
 
+{% if room.panorama_path %}
 <section class="panel wide-panel">
   <h2>360° 全景照片</h2>
-  {% if room.panorama_path %}
-    <div id="panorama" class="pano" data-src="{{ room.panorama_path }}"
-         data-title="{{ room.code }}{% if room.alias %} {{ room.alias }}{% endif %}"></div>
-    <p class="small">拖曳旋轉視角、滾輪縮放，左上角可全螢幕。</p>
-  {% else %}
-    <div class="pano-empty">此空間尚未提供 360° 全景照片</div>
-  {% endif %}
+  <div id="panorama" class="pano" data-src="{{ room.panorama_path }}"
+       data-title="{{ room.code }}{% if room.alias %} {{ room.alias }}{% endif %}"></div>
+  <p class="small">拖曳旋轉視角、滾輪縮放，左上角可全螢幕。</p>
 </section>
+{% endif %}
 
 {% if plan %}
 <section class="panel wide-panel">

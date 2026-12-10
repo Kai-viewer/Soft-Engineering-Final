@@ -2,11 +2,25 @@
 {% from "spaces/_macros.html" import category_tag, room_title %}
 {% block title %}空間查詢{% endblock %}
 
+{% block page_head %}<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css">{% endblock %}
+
 {% block page %}
 <section class="intro">
   <h1>空間查詢</h1>
   <p>查詢管理學院的教室、會議室與研討室：容納人數、設備、管理單位與借用方式。不需登入。
     想知道教室在大樓哪裡？看<a href="/rooms/floorplan#map">樓層平面圖與大樓地圖</a>。</p>
+</section>
+
+<section class="panel wide-panel overview-pano" aria-labelledby="overview-pano-title">
+  <div class="overview-pano-head">
+    <h2 id="overview-pano-title">管院 360° 總覽</h2>
+    <span class="dev-badge">待開發</span>
+  </div>
+  <p class="small">目前放的是示意用的校園全景，管理學院的實景照片拍攝後會替換。拖曳旋轉視角、滾輪縮放。</p>
+  <div id="panorama" class="pano"
+       data-src="https://upload.wikimedia.org/wikipedia/commons/thumb/f/f5/Photosphere_of_Sycamore_Court,_Balch_Hall,_Scripps_College.jpg/3840px-Photosphere_of_Sycamore_Court,_Balch_Hall,_Scripps_College.jpg"
+       data-title="示意圖（待替換為管院實景）"></div>
+  <p class="small pano-credit">示意圖：<a href="https://commons.wikimedia.org/wiki/File:Photosphere_of_Sycamore_Court,_Balch_Hall,_Scripps_College.jpg" target="_blank" rel="noopener">Photosphere of Sycamore Court, Balch Hall, Scripps College</a>，Sdkb 攝，<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>，來源 Wikimedia Commons</p>
 </section>
 
 <form class="panel filters" method="get" action="/rooms">
@@ -72,4 +86,8 @@
   <p>找不到符合條件的空間，請放寬搜尋條件。</p>
   {% endfor %}
 </div>
+{% endblock %}
+{% block page_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
+<script src="{{ asset('panorama.js') }}"></script>
 {% endblock %}
