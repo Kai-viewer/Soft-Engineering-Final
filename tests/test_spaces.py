@@ -90,8 +90,12 @@ def test_room_detail_floor_plan_and_static_files(spaces):
     detail = client.get(f"/rooms/{room['id']}")
     assert detail.status_code == 200
     assert "個案階梯教室" in detail.text and "管院場所借用申請單" in detail.text
-    assert "登入後預約" in detail.text and "尚未提供 360° 全景照片" in detail.text
+    assert "登入後預約" in detail.text and "360° 全景照片" not in detail.text
     assert 'class="pulse"' in detail.text
+
+    overview = client.get("/rooms")
+    assert "管院 360° 總覽" in overview.text and "待開發" in overview.text
+    assert 'id="panorama"' in overview.text
 
     plan = client.get("/rooms/floorplan", params={"floor": 2})
     # 地圖與平面圖各一組 2F 的 15 間教室
