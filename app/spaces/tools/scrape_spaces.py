@@ -142,7 +142,7 @@ def parse_detail(page: str, title: str) -> dict:
             info[FIELD_MAP[key]] = mm.group(2).strip()
         elif line.replace(" ", "") != title.replace(" ", "") and not re.match(r"^.+/.+/", line):
             unlabeled.append(line)
-    # 教A 系列教室的設備沒有標籤，只是一行「投影機、DVD播放機、數位講桌」
+    # 部分空間的設備沒有標籤，只是一行「投影機、布幕、數位講桌」
     if "equipment_text" not in info:
         eq = [l for l in unlabeled if "、" in l and len(l) < 60]
         if eq:
@@ -192,7 +192,7 @@ def parse_title(title: str) -> dict:
     """'管320/經濟系研討室/15人' -> room_code, building, room_no, floor, room_type, capacity"""
     parts = [p.strip() for p in title.split("/")]
     code = parts[0].replace(" ", "") if parts else title
-    building = {"管": "管理學院", "教": "教育學院"}.get(code[:1])
+    building = {"管": "管理學院"}.get(code[:1])
     no = code[1:]
     if "~" in no:                      # 管5003~5119 教師研究室（範圍）
         floor = int(no[0])
@@ -249,7 +249,7 @@ def to_int(s):
 
 def build_room(article: dict, detail: dict, guide_rows: dict, issues: list) -> dict:
     t = parse_title(article["title"])
-    # 「所在位置」比房號可靠（例：教A000 在 B1 樓）
+    # 「所在位置」比房號可靠（例：管B15 在 B1 樓）
     loc = detail.get("location") or ""
     mf = re.search(r"(B|地下)\s*(\d)\s*樓", loc) or re.search(r"(\d+)\s*樓", loc)
     if mf:
@@ -323,8 +323,8 @@ def write_sql(rooms: list[dict], path: Path):
         "",
         "CREATE TABLE spaces (",
         "    space_id        SERIAL PRIMARY KEY,",
-        "    room_code       VARCHAR(20) NOT NULL UNIQUE,   -- 管320、管B15、教A001",
-        "    building        VARCHAR(20),                   -- 管理學院 / 教育學院",
+        "    room_code       VARCHAR(20) NOT NULL UNIQUE,   -- 管320、管B15、管228",
+        "    building        VARCHAR(20),                   -- 管理學院",
         "    room_no         VARCHAR(20),",
         "    floor           SMALLINT,                      -- 地下室 = -1",
         "    room_type       VARCHAR(50),                   -- 網站原始分類，如「個案階梯教室」",
@@ -396,6 +396,9 @@ def main():
             continue
         detail = parse_detail(pages[a["article_id"]], a["title"])
         rooms.append(build_room(a, detail, guide_rows, issues))
+
+    # 只保留管理學院的空間
+    rooms = [r for r in rooms if r["building"] == "管理學院"]
 
     # 只出現在借用方法表格、沒有獨立空間頁的教室（例：管B24）
     known = {r["room_code"] for r in rooms}

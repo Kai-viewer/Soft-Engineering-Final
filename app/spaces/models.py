@@ -13,7 +13,7 @@ CATEGORIES = {
     "research_room": "研究室",
     "other": "其他",
 }
-BUILDINGS = ("管理學院", "教育學院")
+BUILDINGS = ("管理學院",)
 PLAN_BUILDING = "管理學院"          # 平面圖只做管理學院大樓
 
 
@@ -31,7 +31,7 @@ class Room(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(32), unique=True)        # 管228、管B15、教A001
+    code: Mapped[str] = mapped_column(String(32), unique=True)        # 管228、管B15、管320
     name: Mapped[str] = mapped_column(String(100))                    # 廳名或類型，如「賈伯斯廳」
     floor: Mapped[int]                                                # 地下室為負數（B1 = -1）
     capacity: Mapped[int]
