@@ -29,11 +29,6 @@
     <button type="submit">搜尋</button>
   </div>
   <div class="filter-grid">
-    <div><label for="f-building">大樓</label>
-      <select id="f-building" name="building" data-autosubmit>
-        <option value="">全部</option>
-        {% for b in buildings %}<option value="{{ b }}" {% if f.building == b %}selected{% endif %}>{{ b }}</option>{% endfor %}
-      </select></div>
     <div><label for="f-floor">樓層</label>
       <select id="f-floor" name="floor" data-autosubmit>
         <option value="">全部</option>

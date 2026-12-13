@@ -63,7 +63,9 @@ def seed_spaces(engine) -> dict:
                 # rooms.capacity 必須 > 0（預約模組依賴），網站沒寫人數的辦公室不匯入
                 skipped.append(s["room_code"])
                 continue
-            building = s["building"] if s["building"] in BUILDINGS else PLAN_BUILDING
+            if s["building"] not in BUILDINGS:
+                continue                          # 只匯入管理學院的空間
+            building = s["building"]
             xy = positions.get(s["room_code"]) if building == PLAN_BUILDING else None
             room = Room(
                 code=s["room_code"],

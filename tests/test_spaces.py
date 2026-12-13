@@ -31,7 +31,7 @@ def spaces(starter):
     first = seed_spaces(engine)
     second = seed_spaces(engine)
     engine.dispose()
-    assert first["rooms_added"] > 40 and second["rooms_added"] == 0
+    assert first["rooms_added"] == 39 and second["rooms_added"] == 0
     return client, url
 
 
@@ -58,7 +58,10 @@ def test_room_data_is_seeded(spaces):
     client, _ = spaces
     rooms = client.get("/api/rooms").json()
     codes = {r["code"] for r in rooms}
-    assert {"管228", "管B11", "管457", "教A000", "DEMO-301"} <= codes
+    assert {"管228", "管B11", "管457", "DEMO-301"} <= codes
+    assert not any(code.startswith("教") for code in codes)
+    assert {r["building"] for r in rooms} == {"管理學院"}
+    assert "教育學院" not in client.get("/rooms").text
     assert "管431" not in codes          # 來源網站沒寫人數（rooms.capacity 必須 > 0）
     assert len(codes) == len(rooms)
 
@@ -282,3 +285,40 @@ def test_bad_room_inputs_are_rejected_without_errors(spaces):
         response = client.post("/admin/floorplans/position", data={**position, "x": bad}, follow_redirects=False)
         assert response.status_code == 303 and "msg_type=warning" in response.headers["location"]
     assert room_by_code(client, "管228")["map_x"] == room["map_x"]
+
+
+def test_migration_removes_education_rooms_from_existing_databases(spaces):
+    from datetime import datetime, timedelta, timezone
+
+    from alembic import command
+    from alembic.config import Config
+
+    from app.accounts.models import User
+    from app.bookings.models import Booking
+    from app.spaces.models import Room, RoomFacility
+
+    _, url = spaces
+    engine = create_engine(url)
+    start = datetime(2030, 1, 7, 1, tzinfo=timezone.utc)
+    with Session(engine) as db:
+        unused = Room(code="教A000", name="一般教室", floor=-1, capacity=200, building="教育學院")
+        used = Room(code="教A100", name="一般教室", floor=1, capacity=200, building="教育學院")
+        db.add_all([unused, used])
+        db.flush()
+        db.add(RoomFacility(room_id=unused.id, name="投影機"))
+        member = db.scalar(select(User).where(User.email == "member@example.test"))
+        db.add(Booking(room_id=used.id, requester_id=member.id, starts_at=start,
+                       ends_at=start + timedelta(hours=1), purpose="舊紀錄"))
+        db.commit()
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "0003")
+    command.upgrade(config, "head")
+
+    with Session(engine) as db:
+        assert db.scalar(select(Room).where(Room.code == "教A000")) is None
+        assert db.scalar(select(RoomFacility).where(RoomFacility.name == "投影機",
+                                                    RoomFacility.room_id.not_in(select(Room.id)))) is None
+        assert db.scalar(select(Room.active).where(Room.code == "教A100")) is False
+        assert db.scalar(select(Room.active).where(Room.code == "管228")) is True
+    engine.dispose()
