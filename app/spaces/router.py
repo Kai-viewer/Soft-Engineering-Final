@@ -6,6 +6,7 @@
   uploads/            管理員上傳的 360° 照片與平面圖（網址 /spaces/uploads/...，不進 Git）
   data/               爬蟲資料與平面圖座標，由 seed.py 匯入
 """
+import math
 import secrets
 from typing import Annotated
 from urllib.parse import quote
@@ -84,9 +85,12 @@ def _to_management() -> RedirectResponse:
 
 def _int_or_none(value: str | None) -> int | None:
     try:
-        return int(value) if value not in (None, "") else None
+        number = int(value) if value not in (None, "") else None
     except ValueError:
         return None
+    if number is not None and not -2_147_483_648 <= number <= 2_147_483_647:
+        return None
+    return number
 
 
 def _filters(q, building, floor, category, min_cap, facility, sort, bookable, pano) -> dict:
@@ -308,7 +312,7 @@ def _save_room(request, db, form: dict, panorama, room_id: int | None):
     except ValueError as e:
         errors.append(str(e))
         data["floor"] = None
-    if clean["capacity"].isdigit() and int(clean["capacity"]) > 0:
+    if clean["capacity"].isascii() and clean["capacity"].isdecimal() and int(clean["capacity"]) > 0:
         data["capacity"] = int(clean["capacity"])
     else:
         errors.append("可容納人數必須是大於 0 的整數。")
@@ -461,6 +465,8 @@ def admin_floorplan_position(request: Request, db: Db, _admin: AdminPage, floor:
     room = db.get(Room, room_id)
     if room is None or room.building != PLAN_BUILDING or room.floor != floor:
         return redirect_with_message(back, "找不到該樓層的教室。", "warning")
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return redirect_with_message(back, "位置座標無效，請重新點選平面圖。", "warning")
     room.map_x = round(min(max(x, 0.0), 100.0), 2)
     room.map_y = round(min(max(y, 0.0), 100.0), 2)
     db.commit()

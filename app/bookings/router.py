@@ -43,7 +43,7 @@ def to_taipei(value: datetime) -> datetime:
 
 def verify_csrf(request: Request, csrf_token: str) -> None:
     session_token = getattr(request.state, "csrf_token", None)
-    if not session_token or not secrets.compare_digest(csrf_token, session_token):
+    if not session_token or not secrets.compare_digest(csrf_token.encode(), session_token.encode()):
         raise HTTPException(status_code=403, detail="表單驗證失敗，請重新操作")
 
 
@@ -372,6 +372,8 @@ def equipment_availability(
 ):
     if start_time >= end_time:
         raise HTTPException(status_code=400, detail="結束時間必須晚於開始時間")
+    if not 1900 <= booking_date.year <= 9998:
+        raise HTTPException(status_code=422, detail="日期超出可用範圍")
     starts_at = datetime.combine(booking_date, start_time, tzinfo=TAIPEI).astimezone(timezone.utc)
     ends_at = datetime.combine(booking_date, end_time, tzinfo=TAIPEI).astimezone(timezone.utc)
     return {"items": get_equipment_availability(db, starts_at, ends_at)}

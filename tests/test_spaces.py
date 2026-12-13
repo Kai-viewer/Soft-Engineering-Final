@@ -267,3 +267,18 @@ def test_other_accounts_keep_the_public_pages(spaces, role):
     assert client.get("/rooms", follow_redirects=False).status_code == 200
     assert client.get("/rooms/floorplan", follow_redirects=False).status_code == 200
     assert 'href="/rooms"' in client.get("/").text
+
+
+def test_bad_room_inputs_are_rejected_without_errors(spaces):
+    client, _ = spaces
+    csrf = login(client, "admin")
+    form = {"code": "管999", "floor": "2F", "capacity": "²", "csrf_token": csrf}
+    assert client.post("/admin/rooms/new", data=form).status_code == 400
+    assert client.get("/api/rooms", params={"min_cap": "9" * 30, "floor": "9" * 30}).status_code == 200
+
+    room = room_by_code(client, "管228")
+    position = {"floor": "2", "room_id": str(room["id"]), "y": "5", "csrf_token": csrf}
+    for bad in ("nan", "inf"):
+        response = client.post("/admin/floorplans/position", data={**position, "x": bad}, follow_redirects=False)
+        assert response.status_code == 303 and "msg_type=warning" in response.headers["location"]
+    assert room_by_code(client, "管228")["map_x"] == room["map_x"]

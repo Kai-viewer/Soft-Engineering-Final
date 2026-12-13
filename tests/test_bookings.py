@@ -315,3 +315,15 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
     assert "借用登記已直接通過" in week_redirect.text
 
     engine.dispose()
+
+
+def test_booking_rejects_bad_csrf_and_dates_without_errors(starter):
+    client, _ = starter
+    login(client, "member")
+    room = client.get("/bookings", follow_redirects=False).headers["location"]
+    form = {"csrf_token": "測試", "booking_date": "2030-01-01", "start_time": "09:00",
+            "end_time": "10:00", "purpose": "x"}
+    assert client.post(f"{room}/apply", data=form).status_code == 403
+    response = client.get("/bookings/equipment-availability",
+                          params={"booking_date": "0001-01-01", "start_time": "08:00", "end_time": "09:00"})
+    assert response.status_code == 422
