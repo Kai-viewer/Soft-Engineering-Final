@@ -1,4 +1,4 @@
-const grid = document.querySelector("[data-first-hour]");
+const grid = document.querySelector("[data-first-minute]");
 const feedback = document.querySelector("#schedule-feedback");
 
 function showFeedback(message, isError) {
@@ -19,8 +19,8 @@ function hideFeedbackLater() {
 if (feedback && !feedback.hidden) hideFeedbackLater();
 
 if (grid) {
-  const firstMinute = Number(grid.dataset.firstHour) * 60;
-  const lastMinute = Number(grid.dataset.lastHour) * 60;
+  const firstMinute = Number(grid.dataset.firstMinute);
+  const lastMinute = Number(grid.dataset.lastMinute);
 
   // Red line at the current Taipei time on today's column.
   const todayTrack = grid.querySelector('[data-day="' + grid.dataset.today + '"]');
@@ -47,8 +47,10 @@ if (grid) {
 }
 
 if (grid && grid.hasAttribute("data-schedule-grid")) {
-  const firstMinute = Number(grid.dataset.firstHour) * 60;
-  const lastMinute = Number(grid.dataset.lastHour) * 60;
+  const firstMinute = Number(grid.dataset.firstMinute);
+  const lastMinute = Number(grid.dataset.lastMinute);
+  const periodStarts = Array.from(grid.querySelectorAll("[data-period-start]"),
+    (period) => Number(period.dataset.periodStart));
   const preview = document.createElement("div");
   preview.className = "schedule-drop-preview";
   preview.setAttribute("aria-hidden", "true");
@@ -73,8 +75,10 @@ if (grid && grid.hasAttribute("data-schedule-grid")) {
     const bounds = track.getBoundingClientRect();
     const minuteAtPointer = firstMinute +
       (pointer.clientY - bounds.top) / bounds.height * (lastMinute - firstMinute);
-    const snapped = Math.round((minuteAtPointer - drag.grabOffset) / 15) * 15;
-    const minute = Math.max(firstMinute, Math.min(lastMinute - 15, snapped));
+    const desired = minuteAtPointer - drag.grabOffset;
+    const starts = periodStarts.slice(0, periodStarts.length - drag.periodCount + 1);
+    const minute = starts.reduce((nearest, start) =>
+      Math.abs(start - desired) < Math.abs(nearest - desired) ? start : nearest);
     return { track, minute };
   }
 
@@ -101,7 +105,7 @@ if (grid && grid.hasAttribute("data-schedule-grid")) {
     const minuteAtPointer = firstMinute +
       (pointer.clientY - bounds.top) / bounds.height * (lastMinute - firstMinute);
     const grabOffset = Math.max(0, minuteAtPointer - Number(event.dataset.startMinute));
-    drag = { event, grabOffset };
+    drag = { event, grabOffset, periodCount: Number(event.dataset.periodCount) };
     // Wait one frame so the browser's drag image keeps the normal look.
     requestAnimationFrame(() => event.classList.add("schedule-dragging"));
     pointer.dataTransfer.effectAllowed = "move";
@@ -132,8 +136,8 @@ if (grid && grid.hasAttribute("data-schedule-grid")) {
     const destination = targetAt(pointer);
     if (!destination) return;
     pointer.preventDefault();
-    const { courseId, originalStart, originalEnd, segmentOffset } = drag.event.dataset;
-    const startsAt = startAt(destination.track.dataset.day, destination.minute - Number(segmentOffset));
+    const { courseId, originalStart, originalEnd } = drag.event.dataset;
+    const startsAt = startAt(destination.track.dataset.day, destination.minute);
     clearDrag();
     if (startsAt === originalStart) return;
 

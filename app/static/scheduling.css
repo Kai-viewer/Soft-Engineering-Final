@@ -103,7 +103,7 @@
   --hour: 4rem;
   --minute: calc(var(--hour) / 60);
   display: grid;
-  grid-template-columns: 4.2rem repeat(7, minmax(6.9rem, 1fr));
+  grid-template-columns: 8.4rem repeat(7, minmax(6.9rem, 1fr));
   min-width: max-content;
   font-variant-numeric: tabular-nums;
 }
@@ -131,19 +131,20 @@
   background: var(--green);
   border-radius: 1rem;
 }
-.schedule-day-track { position: relative; height: calc(var(--hour) * var(--hours)); }
-.schedule-day-track, .schedule-hours {
-  background-image: linear-gradient(to bottom, transparent calc(100% - 1px), var(--line) 0);
-  background-size: 100% var(--hour);
-}
+.schedule-day-track { position: relative; height: calc(var(--minute) * var(--minutes)); }
 .schedule-day-track.schedule-drop-target { background-color: rgb(23 100 77 / .06); }
-.schedule-hours > div {
-  height: var(--hour);
+.schedule-period {
+  position: absolute;
+  top: calc(var(--start) * var(--minute));
+  height: calc(var(--length) * var(--minute));
+  inset-inline: 0;
+  border-block: 1px solid var(--line);
   padding: .2rem .35rem;
   font-size: .75rem;
-  text-align: right;
   color: var(--muted);
+  white-space: nowrap;
 }
+.schedule-period strong { display: inline-block; min-width: 1rem; }
 
 .schedule-event {
   position: absolute;
