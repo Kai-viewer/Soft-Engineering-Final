@@ -8,8 +8,10 @@
 <section class="intro">
   <h1>空間查詢</h1>
   <p>查詢管理學院的教室、會議室與研討室：容納人數、設備、管理單位與借用方式。不需登入。
-    想知道教室在大樓哪裡？看<a href="/rooms/floorplan#map">樓層平面圖與大樓地圖</a>。</p>
+    下方先看樓層平面圖與大樓地圖，再看 360° 總覽，最後是符合條件的教室。</p>
 </section>
+
+{% include "spaces/_floorplan_section.html" %}
 
 {% include "spaces/_overview_pano.html" %}
 
@@ -73,6 +75,7 @@
 </div>
 {% endblock %}
 {% block page_scripts %}
+<script src="{{ asset('floorplan-popup.js') }}"></script>
 <script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
 <script src="{{ asset('panorama.js') }}"></script>
 {% endblock %}

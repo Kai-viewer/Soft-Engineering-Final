@@ -106,22 +106,23 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     ).json()["items"]
     by_code_overlap = {item["code"]: item for item in avail_overlap}
     assert by_code_overlap["DEMO-KEY"]["mandatory"] is True
-    assert by_code_overlap["DEMO-POINTER"]["remaining_quantity"] == 2
-    assert by_code_overlap["DEMO-LAPTOP"]["remaining_quantity"] == 3
+    assert by_code_overlap["DEMO-POINTER"]["remaining_quantity"] == 22  # 預設總庫存 25 - 借走 3
+    assert by_code_overlap["DEMO-LAPTOP"]["remaining_quantity"] == 23
 
     avail_later = client.get(
         f"/bookings/equipment-availability?booking_date={future_day}&start_time=15:30&end_time=16:20"
     ).json()["items"]
     by_code_later = {item["code"]: item for item in avail_later}
-    assert by_code_later["DEMO-POINTER"]["remaining_quantity"] == 5
-    assert by_code_later["DEMO-LAPTOP"]["remaining_quantity"] == 5
+    assert by_code_later["DEMO-POINTER"]["remaining_quantity"] == 25
+    assert by_code_later["DEMO-LAPTOP"]["remaining_quantity"] == 25
 
     overlap = client.post(
         f"/bookings/{room1.id}/apply",
         data={**base_form, "start_time": "14:30", "end_time": "16:20"},
     )
-    assert overlap.status_code == 400
-    assert "此時段已有其他借用申請" in overlap.text
+    # 時段已有借用：不直接擋下，先回傳需要確認的訊息（前端會彈窗詢問）
+    assert overlap.status_code == 409
+    assert overlap.json()["conflict"] is True and "仍要申請嗎" in overlap.json()["error"]
 
     over_qty = client.post(
         f"/bookings/{room2.id}/apply",
@@ -131,11 +132,11 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
             "start_time": "14:30",
             "end_time": "16:20",
             "purpose": "超額借用",
-            f"qty_{pointer_eq.id}": "3",
+            f"qty_{pointer_eq.id}": "23",
         },
     )
     assert over_qty.status_code == 400
-    assert "僅剩 2 個" in over_qty.text
+    assert "僅剩 22 個" in over_qty.text
 
     other_room = client.post(
         f"/bookings/{room2.id}/apply",
@@ -145,7 +146,7 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
             "start_time": "14:30",
             "end_time": "16:20",
             "purpose": "專題討論",
-            f"qty_{pointer_eq.id}": "2",
+            f"qty_{pointer_eq.id}": "22",
             f"qty_{laptop_eq.id}": "0",
         },
         follow_redirects=False,
@@ -414,4 +415,58 @@ def test_admin_list_puts_open_bookings_first_and_can_delete(starter):
     client.post("/logout", data={"csrf_token": csrf})
     member_csrf = login(client, "member")
     assert client.post(f"/bookings/admin/{pending_id}/delete", data={"csrf_token": member_csrf}).status_code == 403
+    engine.dispose()
+
+
+def test_conflicting_request_needs_confirmation_and_admin_resolves_it(starter, monkeypatch):
+    client, url = starter
+    engine = create_engine(url)
+    with Session(engine) as db:
+        room = db.scalar(select(Room).where(Room.code == "DEMO-301"))
+    fixed_now = datetime(2026, 12, 4, 8, 30, tzinfo=TAIPEI)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(bookings_router, "datetime", FixedDateTime)
+    day = (fixed_now.date() + timedelta(days=5)).isoformat()
+
+    # 管理員先借 → 自動通過
+    admin_csrf = login(client, "admin")
+    form = {"csrf_token": admin_csrf, "booking_date": day, "start_time": "09:10", "end_time": "10:00", "purpose": "管理員先借"}
+    assert client.post(f"/bookings/{room.id}/apply", data=form, follow_redirects=False).status_code == 303
+
+    # 一般使用者在同時段申請 → 先要確認；確認後才送出，狀態是審核中
+    client.post("/logout", data={"csrf_token": admin_csrf})
+    member_csrf = login(client, "member")
+    member_form = {**form, "csrf_token": member_csrf, "purpose": "我也要借"}
+    asked = client.post(f"/bookings/{room.id}/apply", data=member_form)
+    assert asked.status_code == 409 and asked.json()["conflict"] is True and "已通過 1 筆" in asked.json()["error"]
+    with Session(engine) as db:
+        assert db.scalar(select(Booking).where(Booking.purpose == "我也要借")) is None
+    forced = client.post(f"/bookings/{room.id}/apply", data={**member_form, "force": "1"}, follow_redirects=False)
+    assert forced.status_code == 303 and "conflict=1" in forced.headers["location"]
+    page = client.get(forced.headers["location"])
+    assert "已列入管理員的衝突名單" in page.text
+    assert client.get("/bookings/admin/conflicts").status_code == 403
+
+    # 管理員在衝突名單看到它；沒有 force 不能通過，按「通過」(force) 才通過
+    client.post("/logout", data={"csrf_token": member_csrf})
+    admin_csrf = login(client, "admin")
+    conflicts = client.get("/bookings/admin/conflicts")
+    assert conflicts.status_code == 200 and "我也要借" in conflicts.text and "管理員先借" in conflicts.text
+    with Session(engine) as db:
+        booking_id = db.scalar(select(Booking.id).where(Booking.purpose == "我也要借"))
+    blocked = client.post(f"/bookings/admin/{booking_id}/approve",
+                          data={"csrf_token": admin_csrf, "return_to": "conflicts"})
+    assert blocked.status_code == 400 and "已有已核准或借用中的紀錄" in blocked.text
+    reject_without_note = client.post(f"/bookings/admin/{booking_id}/reject",
+                                      data={"csrf_token": admin_csrf, "return_to": "conflicts"})
+    assert reject_without_note.status_code == 400 and "必須填寫審核說明" in reject_without_note.text
+    rejected = client.post(f"/bookings/admin/{booking_id}/reject", follow_redirects=False,
+                           data={"csrf_token": admin_csrf, "return_to": "conflicts", "review_note": "時段已被借用"})
+    assert rejected.status_code == 303 and rejected.headers["location"].startswith("/bookings/admin/conflicts")
+    assert "目前沒有衝突的借用申請" in client.get("/bookings/admin/conflicts").text
     engine.dispose()

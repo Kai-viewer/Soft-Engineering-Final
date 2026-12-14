@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static', path='booking.css') }}?v=booking-periods-1">
+<link rel="stylesheet" href="{{ url_for('static', path='booking.css') }}?v=booking-v5">
 {% block booking_head %}{% endblock %}
 {% endblock %}
 {% block content %}
-{% set active_tab = 'mine' if request.url.path == '/bookings/mine' else 'admin' if request.url.path == '/bookings/admin' else 'week' %}
+{% set active_tab = 'mine' if request.url.path == '/bookings/mine' else 'admin' if request.url.path == '/bookings/admin' else 'conflicts' if request.url.path == '/bookings/admin/conflicts' else 'week' %}
 {% include "bookings/_nav.html" %}
 {% block booking_content %}{% endblock %}
 {% endblock %}

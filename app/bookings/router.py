@@ -15,7 +15,7 @@ from app.core.db import Db
 from app.core.web import TAIPEI, templates
 from app.scheduling.calendar import PERIODS, clock
 from app.spaces.models import Room
-from app.spaces.occupancy import confirmed_courses, has_active_booking, lock_room
+from app.spaces.occupancy import confirmed_courses, lock_room
 
 router = APIRouter(tags=["bookings"])
 Admin = Annotated[User, Depends(require_role("admin"))]
@@ -30,6 +30,7 @@ ADMIN_NOTICES = {
     "returned": "已確認註記歸還。",
     "equipment_updated": "已更新設備總庫存數量。",
     "deleted": "已刪除該筆借用紀錄。",
+    "approved_conflict": "已通過該筆申請（此時段另有借用紀錄，請留意）。",
 }
 
 # 管理頁排序：待審核 → 尚未歸還 → 借用中 → 待領用 → 其他紀錄
@@ -146,6 +147,77 @@ def get_equipment_availability(db: Db, starts_at: datetime, ends_at: datetime) -
                 "remaining_quantity": remaining,
             })
     return items
+
+
+def equipment_overview(db: Db) -> list[dict]:
+    """共用設備目前（此刻）的總數與剩餘數量；鑰匙隨教室提供，不列入。"""
+    now = datetime.now(timezone.utc)
+    items = get_equipment_availability(db, now, now + timedelta(minutes=1))
+    return [item for item in items if not item["mandatory"]]
+
+
+def overlapping_bookings(db: Db, room_id: int, starts_at: datetime, ends_at: datetime,
+                         exclude_id: int | None = None) -> list[Booking]:
+    query = select(Booking).where(
+        Booking.room_id == room_id,
+        Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+        Booking.starts_at < ends_at,
+        Booking.ends_at > starts_at,
+    )
+    if exclude_id is not None:
+        query = query.where(Booking.id != exclude_id)
+    return list(db.scalars(query.order_by(Booking.starts_at, Booking.id)))
+
+
+def conflict_summary(conflicts: list[Booking]) -> str:
+    approved = sum(1 for b in conflicts if b.status in ("approved", "checked_out"))
+    pending = len(conflicts) - approved
+    parts = []
+    if approved:
+        parts.append(f"已通過 {approved} 筆")
+    if pending:
+        parts.append(f"審核中 {pending} 筆")
+    return "、".join(parts)
+
+
+def render_admin_conflicts(request: Request, user: User, db: Db, *, notice: str | None = None,
+                           error: str | None = None, status_code: int = 200):
+    expire_uncollected_bookings(db)
+    pending = db.execute(
+        select(Booking, Room, User)
+        .join(Room, Booking.room_id == Room.id)
+        .join(User, Booking.requester_id == User.id)
+        .where(Booking.status == "pending")
+        .order_by(Booking.starts_at, Booking.id)
+    ).all()
+    now = datetime.now(TAIPEI)
+    pending_ids = [booking.id for booking, _, _ in pending]
+    equipment_by_booking = load_equipment_by_booking(db, pending_ids)
+    entries = []
+    for booking, room, applicant in pending:
+        others = overlapping_bookings(db, booking.room_id, booking.starts_at, booking.ends_at, booking.id)
+        courses = list(db.scalars(confirmed_courses(booking.room_id, booking.starts_at, booking.ends_at)))
+        if not others and not courses:
+            continue
+        entries.append({
+            "booking": booking, "room": room, "applicant": applicant,
+            "starts_at": to_taipei(booking.starts_at), "ends_at": to_taipei(booking.ends_at),
+            "equipment_names": equipment_by_booking.get(booking.id, []),
+            "blocked_by_course": bool(courses),
+            "has_approved": any(other.status in ("approved", "checked_out") for other in others),
+            "courses": [{"title": course.title, "starts_at": to_taipei(course.starts_at),
+                         "ends_at": to_taipei(course.ends_at)} for course in courses],
+            "others": [{
+                "id": other.id, "status": get_booking_status(other, now)[0],
+                "status_slug": get_booking_status(other, now)[1],
+                "starts_at": to_taipei(other.starts_at), "ends_at": to_taipei(other.ends_at),
+                "purpose": other.purpose, "applicant": db.get(User, other.requester_id),
+            } for other in others],
+        })
+    return templates.TemplateResponse(request, "bookings/admin_conflicts.html", {
+        "user": user, "entries": entries, "pending_count": pending_booking_count(db, user),
+        "notice_message": ADMIN_NOTICES.get(notice or "", ""), "error_message": error or "",
+    }, status_code=status_code)
 
 
 def pending_booking_count(db: Db, user: User) -> int:
@@ -339,6 +411,7 @@ def render_admin_overview(
             "user": user,
             "rooms": rooms,
             "shared_equipment": shared_equipment,
+            "equipment_overview": equipment_overview(db),
             "booking_rows": booking_rows,
             "counts": counts,
             "pending_count": pending_booking_count(db, user),
@@ -365,9 +438,12 @@ def admin_action_error(
     room_filter: str,
     week_filter: str,
     q_filter: str,
+    return_to: str = "",
 ):
     """管理員操作失敗時留在借用管理頁，並在頁面上方顯示原因（不顯示 JSON 錯誤頁）"""
     db.rollback()
+    if return_to == "conflicts":
+        return render_admin_conflicts(request, user, db, error=message, status_code=status_code)
     return render_admin_overview(
         request,
         user,
@@ -441,6 +517,11 @@ def booking_admin_overview(
     )
 
 
+@router.get("/bookings/admin/conflicts")
+def booking_admin_conflicts(request: Request, user: Admin, db: Db, notice: str | None = None):
+    return render_admin_conflicts(request, user, db, notice=notice)
+
+
 @router.post("/bookings/admin/equipment/{equipment_id:int}/quantity")
 def admin_update_equipment_quantity(
     request: Request,
@@ -493,40 +574,33 @@ def booking_approve(
     room_filter: str = Form(default=""),
     week_filter: str = Form(default=""),
     q_filter: str = Form(default=""),
+    force: str = Form(default=""),
+    return_to: str = Form(default=""),
 ):
     verify_csrf(request, csrf_token)
+
+    def error(message: str, code: int):
+        return admin_action_error(request, user, db, message, code, status_filter, room_filter,
+                                  week_filter, q_filter, return_to)
+
     booking = db.get(Booking, booking_id)
     if booking is None:
-        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
+        return error("找不到這筆借用申請，請重新整理頁面。", 404)
     room = lock_room(db, booking.room_id)
     if room is None or not room.active or not room.bookable:
-        return admin_action_error(
-            request, user, db,
-            "這間教室已停用或不開放借用，無法核准。請改按「退件」並填寫原因。", 409, status_filter, room_filter, week_filter, q_filter,
-        )
+        return error("這間教室已停用或不開放借用，無法核准。請改按「退件」並填寫原因。", 409)
     db.refresh(booking)
     if booking.status != "pending":
-        return admin_action_error(request, user, db, "只有審核中的申請可以核准，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
+        return error("只有審核中的申請可以核准，請重新整理頁面。", 400)
     if db.scalar(confirmed_courses(booking.room_id, booking.starts_at, booking.ends_at).limit(1)) is not None:
-        return admin_action_error(
-            request, user, db, "此時段已有已確認的排課，無法核准。請改按「退件」並填寫原因。", 409, status_filter, room_filter, week_filter, q_filter,
-        )
+        return error("此時段已有已確認的排課，無法核准。請改按「退件」並填寫原因。", 409)
 
-    conflict = db.scalar(
-        select(Booking.id)
-        .where(
-            Booking.id != booking.id,
-            Booking.room_id == booking.room_id,
-            Booking.status.in_(("approved", "checked_out")),
-            Booking.starts_at < booking.ends_at,
-            Booking.ends_at > booking.starts_at,
-        )
-        .limit(1)
-    )
-    if conflict is not None:
-        return admin_action_error(
-            request, user, db, "此時段已有已核准或借用中的紀錄，無法核准。請改按「退件」並填寫原因。", 400, status_filter, room_filter, week_filter, q_filter,
-        )
+    conflicts = [
+        other for other in overlapping_bookings(db, booking.room_id, booking.starts_at, booking.ends_at, booking.id)
+        if other.status in ("approved", "checked_out")
+    ]
+    if conflicts and force != "1":
+        return error("此時段已有已核准或借用中的紀錄，無法核准。請改按「退件」並填寫原因，或到「衝突名單」確認後仍要通過。", 400)
 
     booking.status = "approved"
     booking.review_note = review_note.strip() or None
@@ -534,8 +608,11 @@ def booking_approve(
     booking.reviewed_at = datetime.now(timezone.utc)
     db.commit()
 
+    notice = "approved_conflict" if conflicts else "approved"
+    if return_to == "conflicts":
+        return RedirectResponse(url=f"/bookings/admin/conflicts?notice={notice}", status_code=303)
     return RedirectResponse(
-        url=admin_redirect_url("approved", status_filter, room_filter, week_filter, q_filter),
+        url=admin_redirect_url(notice, status_filter, room_filter, week_filter, q_filter),
         status_code=303,
     )
 
@@ -552,26 +629,20 @@ def booking_reject(
     room_filter: str = Form(default=""),
     week_filter: str = Form(default=""),
     q_filter: str = Form(default=""),
+    return_to: str = Form(default=""),
 ):
     verify_csrf(request, csrf_token)
     booking = db.get(Booking, booking_id)
     if booking is None:
-        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
+        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter, return_to)
     if booking.status != "pending":
-        return admin_action_error(request, user, db, "只有審核中的申請可以退件，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
+        return admin_action_error(request, user, db, "只有審核中的申請可以退件，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter, return_to)
 
     note = review_note.strip()
     if not note:
-        return render_admin_overview(
-            request,
-            user,
-            db,
-            status=status_filter,
-            room_id=room_filter or None,
-            week=week_filter or None,
-            q=q_filter,
-            error="退件時必須填寫審核說明，讓申請人了解退回原因。",
-            status_code=400,
+        return admin_action_error(
+            request, user, db, "退件時必須填寫審核說明，讓申請人了解退回原因。", 400,
+            status_filter, room_filter, week_filter, q_filter, return_to,
         )
 
     booking.status = "rejected"
@@ -580,6 +651,8 @@ def booking_reject(
     booking.reviewed_at = datetime.now(timezone.utc)
     db.commit()
 
+    if return_to == "conflicts":
+        return RedirectResponse(url="/bookings/admin/conflicts?notice=rejected", status_code=303)
     return RedirectResponse(
         url=admin_redirect_url("rejected", status_filter, room_filter, week_filter, q_filter),
         status_code=303,
@@ -849,6 +922,7 @@ def booking_week(
             "user": user,
             "equipment_list": equipment_list,
             "key_code": KEY_EQUIPMENT_CODE,
+            "equipment_overview": equipment_overview(db),
             "today": today,
             "week_start": week_start,
             "week_end": week_end - timedelta(days=1),
@@ -862,6 +936,7 @@ def booking_week(
             "current_week": today - timedelta(days=today.weekday()),
             "submitted": request.query_params.get("submitted") == "1",
             "auto_approved": request.query_params.get("auto_approved") == "1",
+            "conflict_submitted": request.query_params.get("conflict") == "1",
             "pending_count": pending_booking_count(db, user),
         },
     )
@@ -878,6 +953,7 @@ async def booking_apply(
     start_time: time = Form(...),
     end_time: time = Form(...),
     purpose: str = Form(...),
+    force: str = Form(default=""),
 ):
     modal_request = request.headers.get("x-requested-with") == "XMLHttpRequest"
     verify_csrf(request, csrf_token)
@@ -948,8 +1024,14 @@ async def booking_apply(
     if db.scalar(confirmed_courses(room_id, starts_at, ends_at).limit(1)) is not None:
         return fail("此時段已有已確認排課，請選擇其他時間")
 
-    if has_active_booking(db, room_id, starts_at, ends_at):
-        return fail("此時段已有其他借用申請，請選擇其他時間")
+    conflicts = overlapping_bookings(db, room_id, starts_at, ends_at)
+    if conflicts and force != "1":
+        # 已有借用：先彈窗詢問，使用者仍要申請的話會帶 force=1 重新送出
+        return JSONResponse({
+            "conflict": True,
+            "error": f"這個時段已經有借用（{conflict_summary(conflicts)}）。仍要申請嗎？\n"
+                     "仍然申請的話，會送出為「審核中」並列入管理員的衝突名單，由管理員決定通過或不通過。",
+        }, status_code=409)
 
     availability = {item["id"]: item for item in get_equipment_availability(db, starts_at, ends_at)}
     for eid, qty in parsed_quantities.items():
@@ -968,11 +1050,12 @@ async def booking_apply(
         requester_id=user.id,
         starts_at=starts_at,
         ends_at=ends_at,
-        status="approved" if is_admin else "pending",
+        # 管理員自己的申請預設自動通過；但時段已有借用時改為審核中，交給衝突名單處理
+        status="approved" if is_admin and not conflicts else "pending",
         purpose=purpose.strip(),
-        reviewed_by_id=user.id if is_admin else None,
-        reviewed_at=now_utc if is_admin else None,
-        review_note="管理員申請自動通過" if is_admin else None,
+        reviewed_by_id=user.id if is_admin and not conflicts else None,
+        reviewed_at=now_utc if is_admin and not conflicts else None,
+        review_note="管理員申請自動通過" if is_admin and not conflicts else None,
     )
     db.add(booking)
     db.flush()
@@ -983,8 +1066,10 @@ async def booking_apply(
     db.commit()
 
     redirect_url = f"/bookings/{room_id}?week={booking_date}&submitted=1"
-    if is_admin:
+    if is_admin and not conflicts:
         redirect_url += "&auto_approved=1"
+    if conflicts:
+        redirect_url += "&conflict=1"
     if modal_request:
         return JSONResponse({"redirect_url": redirect_url})
     return RedirectResponse(url=redirect_url, status_code=303)

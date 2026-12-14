@@ -68,7 +68,7 @@
   {{ floorplan(plan) }}
   <p class="small">{% if plan.image %}閃爍的圓點是這間教室；點其他圓點可看該教室資訊。{% else %}示意圖，非實際格局。{% endif %}
     {% if user and user.role == 'admin' %}<a href="/admin/floorplans?floor={{ room.floor }}&room={{ room.id }}">到平面圖標記 →</a>
-    {% else %}<a href="/rooms/floorplan?floor={{ room.floor }}">看整層平面圖 →</a>{% endif %}</p>
+    {% else %}<a href="/rooms?floor={{ room.floor }}#map">看整層平面圖 →</a>{% endif %}</p>
 </section>
 {% endif %}
 

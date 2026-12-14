@@ -1,6 +1,6 @@
 {% extends "bookings/layout.html" %}
 {% from "bookings/_macros.html" import short_date %}
-{% block booking_head %}<script defer src="{{ url_for('static', path='booking.js') }}?v=booking-date-weekday-3"></script>{% endblock %}
+{% block booking_head %}<script defer src="{{ url_for('static', path='booking.js') }}?v=booking-v5"></script>{% endblock %}
 {% block title %}教室借用｜{{ room.code }}{% endblock %}
 
 {% block booking_content %}
@@ -34,16 +34,23 @@
         </div>
     </div>
 
-    {% if submitted %}
-    <div class="booking-alert" role="status">
-        {% if auto_approved %}
-            借用登記已直接通過，可直接進行領用作業。
-        {% else %}
-            申請已送出，請等待管理員審核。
-        {% endif %}
-    </div>
-    {% endif %}
+    <div id="booking-result-banner" role="status"{% if not submitted %} hidden{% endif %}
+         class="booking-alert booking-result booking-result--success">{% if submitted %}{% if auto_approved %}借用成功：借用登記已直接通過，可直接進行領用作業。{% elif conflict_submitted %}申請已送出，但這個時段已有其他借用，已列入管理員的衝突名單，請等待管理員決定。{% else %}申請成功：已送出，請等待管理員審核。{% endif %}{% endif %}</div>
 
+    <section class="equipment-overview" aria-labelledby="equipment-overview-title">
+        <h2 id="equipment-overview-title">可借用設備總覽 <small>目前剩餘 / 總數；選好時段後，申請表會顯示該時段的剩餘數量</small></h2>
+        <ul class="equipment-overview-list">
+            {% for item in equipment_overview %}
+            <li class="{% if item.remaining_quantity == 0 %}is-empty{% elif item.remaining_quantity <= 5 %}is-low{% endif %}">
+                <span class="equipment-overview-name">{{ item.name }}</span>
+                <span class="equipment-overview-count"><strong>{{ item.remaining_quantity }}</strong> / {{ item.total_quantity }}</span>
+            </li>
+            {% else %}
+            <li class="equipment-overview-empty">目前沒有可借用的設備。</li>
+            {% endfor %}
+        </ul>
+        {% if is_admin %}<p class="small"><a href="/bookings/admin#equipment-inventory">到管理員頁調整各設備數量上限 →</a></p>{% endif %}
+    </section>
 
     <div class="booking-toolbar-card">
         <div class="toolbar-filters">

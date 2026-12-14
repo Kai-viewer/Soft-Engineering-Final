@@ -6,6 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 
 ACTIVE_BOOKING_STATUSES = ("pending", "approved", "checked_out")
+DEFAULT_EQUIPMENT_QUANTITY = 25  # 每項共用設備預設的總庫存數量
 
 
 class Equipment(Base):
@@ -17,8 +18,8 @@ class Equipment(Base):
     total_quantity: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
-        default=5,
-        server_default="5",
+        default=DEFAULT_EQUIPMENT_QUANTITY,
+        server_default=str(DEFAULT_EQUIPMENT_QUANTITY),
     )
 
 

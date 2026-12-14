@@ -151,6 +151,25 @@ def spaces_uploads(path: str):
 
 
 # ================================================================ 前台（免登入）
+def _plan_context(db: Db, floor: int | None) -> dict:
+    """樓層平面圖與 Google 地圖需要的資料（空間查詢首頁使用）。"""
+    floors = all_floors(db, PLAN_BUILDING)
+    current = floor
+    if current not in floors:
+        current = 2 if 2 in floors else (floors[0] if floors else 1)
+    rooms = rooms_on_floor(db, current)
+    plan_row = get_floor_plan(db, current)
+    return {
+        "plan_floors": floors, "current": current, "plan_rooms": rooms,
+        "plan": build_plan(rooms, plan_row), "has_image": plan_row is not None,
+        "is_official": is_official_plan(plan_row),
+        "official_url": OFFICIAL_PLAN_URL,
+        # Google 地圖截圖：標出本層每間教室在大樓裡的大約位置
+        "site_map": build_site_map(rooms, plan_row),
+        "map_info": BUILDING_MAP,
+    }
+
+
 @router.get("/rooms", include_in_schema=False)
 def room_search(request: Request, db: Db, user: OptionalUser, q: str = "", building: str = "", floor: str = "",
                 category: str = "", min_cap: str = "", facility: str = "", sort: str = "room",
@@ -165,28 +184,17 @@ def room_search(request: Request, db: Db, user: OptionalUser, q: str = "", build
         "buildings": BUILDINGS,
         "floors": all_floors(db),
         "facility_names": common_facilities(db),
+        **_plan_context(db, f["floor"]),
     })
 
 
 @router.get("/rooms/floorplan", include_in_schema=False)
-def floorplan_page(request: Request, db: Db, user: OptionalUser, floor: str = ""):
+def floorplan_page(user: OptionalUser, floor: str = ""):
+    """樓層平面圖已併入空間查詢首頁，舊網址導向首頁。"""
     if _is_admin(user):
         return _to_management()
-    floors = all_floors(db, PLAN_BUILDING)
-    current = _int_or_none(floor)
-    if current not in floors:
-        current = 2 if 2 in floors else (floors[0] if floors else 1)
-    rooms = rooms_on_floor(db, current)
-    plan_row = get_floor_plan(db, current)
-    return templates.TemplateResponse(request, "spaces/floorplan.html", {
-        "floors": floors, "current": current, "rooms": rooms,
-        "plan": build_plan(rooms, plan_row), "has_image": plan_row is not None,
-        "is_official": is_official_plan(plan_row),
-        "official_url": OFFICIAL_PLAN_URL,
-        # Google 地圖截圖：標出本層每間教室在大樓裡的大約位置
-        "site_map": build_site_map(rooms, plan_row),
-        "map_info": BUILDING_MAP,
-    })
+    number = _int_or_none(floor)
+    return RedirectResponse(f"/rooms?floor={number}#map" if number is not None else "/rooms#map", status_code=303)
 
 
 @router.get("/rooms/{room_id}", include_in_schema=False)

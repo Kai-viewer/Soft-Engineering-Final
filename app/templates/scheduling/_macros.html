@@ -1,0 +1,30 @@
+{# 日期 + 開始節次 + 結束節次；JS 會把它們組成 starts_at / ends_at（YYYY-MM-DDTHH:MM）送出 #}
+{% macro period_fields(uid, starts_value, ends_value, options) -%}
+{% set day = starts_value[:10] %}
+{% set start_clock = starts_value[11:16] %}
+{% set end_clock = ends_value[11:16] %}
+<div class="period-picker" data-period-picker>
+  <input type="hidden" name="starts_at" value="{{ starts_value }}" data-picker-start{% if uid == 'main' %} id="starts-at"{% endif %}>
+  <input type="hidden" name="ends_at" value="{{ ends_value }}" data-picker-end{% if uid == 'main' %} id="ends-at"{% endif %}>
+  <div class="schedule-form-row period-picker-row">
+    <div>
+      <label for="pp-day-{{ uid }}">上課日期</label>
+      <input id="pp-day-{{ uid }}" type="date" value="{{ day }}" min="1900-01-01" max="9998-12-31" data-picker-day required>
+    </div>
+    <div>
+      <label for="pp-start-{{ uid }}">開始節次</label>
+      <select id="pp-start-{{ uid }}" data-picker-from required>
+        <option value="">請選擇</option>
+        {% for code, start, end in options %}<option value="{{ start }}"{% if start == start_clock %} selected{% endif %}>第 {{ code }} 節　{{ start }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="pp-end-{{ uid }}">結束節次</label>
+      <select id="pp-end-{{ uid }}" data-picker-to required>
+        <option value="">請選擇</option>
+        {% for code, start, end in options %}<option value="{{ end }}"{% if end == end_clock %} selected{% endif %}>第 {{ code }} 節　下課 {{ end }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+</div>
+{%- endmacro %}

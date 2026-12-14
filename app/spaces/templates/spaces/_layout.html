@@ -15,8 +15,7 @@
   <a href="/admin/rooms" {% if path.startswith('/admin/rooms') %}aria-current="page"{% endif %}>教室管理</a>
   <a href="/admin/floorplans" {% if path.startswith('/admin/floorplans') %}aria-current="page"{% endif %}>平面圖標記</a>
   {% else %}
-  <a href="/rooms" {% if path == '/rooms' or (path.startswith('/rooms/') and path != '/rooms/floorplan') %}aria-current="page"{% endif %}>空間查詢</a>
-  <a href="/rooms/floorplan" {% if path == '/rooms/floorplan' %}aria-current="page"{% endif %}>樓層平面圖</a>
+  <a href="/rooms" {% if path == '/rooms' or path.startswith('/rooms/') %}aria-current="page"{% endif %}>空間查詢</a>
   {% endif %}
 </nav>
 {% set msg = request.query_params.get('msg') %}

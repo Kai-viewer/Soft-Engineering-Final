@@ -37,8 +37,8 @@
     {% set q_val = search_query or '' %}
 
     {% if shared_equipment %}
-    <details class="admin-inventory-panel">
-        <summary>設備總庫存數量設定（各時段剩餘可借數量依此計算）</summary>
+    <details class="admin-inventory-panel" id="equipment-inventory" open>
+        <summary>設備總覽與庫存上限（各時段剩餘可借數量依此計算）</summary>
         <div class="admin-inventory-grid">
             {% for eq in shared_equipment %}
             <form method="post" action="/bookings/admin/equipment/{{ eq.id }}/quantity" class="admin-inventory-item">
@@ -48,7 +48,9 @@
                 <input type="hidden" name="week_filter" value="{{ week_q }}">
                 <input type="hidden" name="q_filter" value="{{ q_val }}">
 
-                <label for="eq-total-{{ eq.id }}">{{ eq.name }}</label>
+                {% set stock = equipment_overview | selectattr('id', 'equalto', eq.id) | first %}
+                <label for="eq-total-{{ eq.id }}">{{ eq.name }}
+                    <small class="inventory-remaining">目前剩餘 {{ stock.remaining_quantity if stock else eq.total_quantity }} / {{ eq.total_quantity }}</small></label>
                 <div class="admin-inventory-controls">
                     <input
                         type="number"

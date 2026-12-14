@@ -1,13 +1,5 @@
-{% extends "spaces/_layout.html" %}
-{% from "spaces/_macros.html" import category_tag, room_title, floor_tabs, legend, floorplan %}
-{% block title %}樓層平面圖{% endblock %}
-
-{% block page %}
-<section class="intro">
-  <h1>樓層平面圖</h1>
-  <p>選擇樓層，地圖和平面圖會標出該層每間教室的位置。每間教室是一個圓點，點開才會展開教室資訊。</p>
-</section>
-{{ floor_tabs(floors, current, '/rooms/floorplan') }}
+{% from "spaces/_macros.html" import floor_tabs, legend, floorplan %}
+{{ floor_tabs(plan_floors, current, '/rooms', '#map') }}
 
 <section class="panel wide-panel" id="map" aria-labelledby="map-title">
   <div class="map-head">
@@ -21,7 +13,7 @@
     {% call floorplan(site_map, extra_class='site-map', label='Google 地圖：' ~ (current | floor) ~ ' 教室位置') %}
       {% for e in site_map.entrances %}
       <a class="entrance entrance-{{ e.side }}{% if e.floor == current %} here{% endif %}"
-         style="left: {{ e.x }}%; top: {{ e.y }}%" href="/rooms/floorplan?floor={{ e.floor }}#map"
+         style="left: {{ e.x }}%; top: {{ e.y }}%" href="/rooms?floor={{ e.floor }}#map"
          {% if e.floor == current %}aria-current="page"{% endif %}>
         <span class="door" aria-hidden="true"></span>{{ e.title }}<b>{{ e.floor | floor }}</b>
       </a>
@@ -51,23 +43,3 @@
   {% endif %}
 </section>
 
-<h2>{{ current | floor }} 的空間</h2>
-<div class="table-wrap">
-  <table class="list">
-    <thead><tr><th>空間</th><th>類型</th><th>人數</th><th>管理單位</th></tr></thead>
-    <tbody>
-      {% for r in rooms %}
-      <tr>
-        <td><a href="/rooms/{{ r.id }}">{{ room_title(r) }}</a></td>
-        <td>{{ category_tag(r.category) }}</td>
-        <td>{{ r.capacity }}</td>
-        <td>{{ r.manager or '' }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="4">此樓層沒有可查詢的空間（5F 為教師研究室）。</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endblock %}
-{% block page_scripts %}<script src="{{ asset('floorplan-popup.js') }}"></script>{% endblock %}

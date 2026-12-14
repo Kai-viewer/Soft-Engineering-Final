@@ -80,7 +80,7 @@ tr.inactive td { color: var(--muted); }
 .map-head .legend { margin: 0; }
 /* 截圖原寬 620px，最多放大到約 1.2 倍，避免模糊 */
 .plan-frame.site-map, .site-map-static { max-width: 46rem; margin-inline: auto; }
-.site-map .plan-stage { position: relative; min-width: 36rem; }   /* 出入口按鈕的定位基準 */
+.site-map .plan-stage { position: relative; min-width: calc(36rem * var(--zoom)); }   /* 出入口按鈕的定位基準 */
 .site-map .floorplan { border-radius: .6rem; }
 .site-map .dot { stroke-width: 2.5; }
 .site-map-static img { display: block; width: 100%; height: auto; border-radius: .6rem; }
@@ -148,8 +148,8 @@ h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
 
 /* ---------- 樓層平面圖與圓點 ---------- */
 .plan-frame { position: relative; }          /* 資訊卡的定位基準（不捲動、不裁切） */
-.plan-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: .6rem; }
-.plan-stage { min-width: 44rem; }           /* 手機上可左右捲動看細節（地圖另外設定） */
+.plan-wrap { width: 100%; overflow: auto; max-height: 80vh; -webkit-overflow-scrolling: touch; border-radius: .6rem; }
+.plan-stage { --zoom: 1; width: calc(100% * var(--zoom)); min-width: calc(44rem * var(--zoom)); }           /* 手機上可左右捲動看細節（地圖另外設定） */
 .floorplan { width: 100%; height: auto; display: block; background: #fff; border-radius: .6rem; }
 .floorplan .bldg { fill: #fff; stroke: #c3cfc7; stroke-width: 3; }
 .floorplan .corridor { fill: #eef3ef; }
@@ -202,3 +202,12 @@ h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
   .pano, .pano.pnlm-container { height: 18rem; }
   .info div { grid-template-columns: 5.5rem 1fr; }
 }
+
+/* ---------- 地圖放大 / 縮小 ---------- */
+.zoom-controls { position: absolute; top: .5rem; right: .5rem; z-index: 5; display: flex; gap: .25rem;
+  padding: .2rem; background: rgba(255, 255, 255, .92); border: 1px solid var(--line); border-radius: .6rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .15); }
+.zoom-btn { min-width: 2.4rem; min-height: 2.4rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: .45rem;
+  background: #fff; color: var(--ink); font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer; }
+.zoom-btn:disabled { opacity: .4; cursor: default; }
+.zoom-btn:not(:disabled):hover { background: var(--canvas); }

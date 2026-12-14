@@ -1,0 +1,123 @@
+{% extends "bookings/layout.html" %}
+{% from "bookings/_macros.html" import short_date %}
+{% block booking_head %}<script defer src="{{ url_for('static', path='booking.js') }}?v=booking-v5"></script>{% endblock %}
+{% block title %}借用衝突名單{% endblock %}
+
+{% block booking_content %}
+<div class="booking-page">
+    <div class="booking-header">
+        <div>
+            <h1>借用衝突名單{% if entries %}<span class="nav-badge">{{ entries|length }}</span>{% endif %}</h1>
+            <p class="booking-subtitle">審核中的申請，如果時段和其他借用紀錄或已確認的排課重疊，會列在這裡。可以直接在這裡通過或不通過。</p>
+        </div>
+        <div class="booking-header-actions">
+            <a href="/bookings/admin" class="booking-btn-secondary">回審核與紀錄</a>
+        </div>
+    </div>
+
+    {% if notice_message %}<div class="booking-alert" role="status">{{ notice_message }}</div>{% endif %}
+    {% if error_message %}<div class="booking-alert booking-alert--error" role="alert">{{ error_message }}</div>{% endif %}
+
+    {% if entries %}
+    <div class="my-booking-list">
+        {% for row in entries %}
+        {% set booking = row.booking %}
+        <article class="my-booking-card my-booking-card--pending conflict-card">
+            <div class="my-booking-top">
+                <div>
+                    <div class="my-booking-room">
+                        <span class="room-badge">{{ row.room.code }}</span>
+                        <span>{{ row.room.name }}</span>
+                        <span class="applicant-tag">申請人：{{ row.applicant.display_name }}（{{ row.applicant.email }}）</span>
+                    </div>
+                    <div class="my-booking-time">
+                        {{ short_date(row.starts_at) }} · {{ row.starts_at.strftime("%H:%M") }} ～ {{ row.ends_at.strftime("%H:%M") }}
+                    </div>
+                </div>
+                <span class="my-booking-status status-pending">審核中（有衝突）</span>
+            </div>
+
+            <div class="my-booking-info">
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用用途</span>
+                    <span>{{ booking.purpose or "未填寫" }}</span>
+                </div>
+                {% if row.equipment_names %}
+                <div class="my-booking-field">
+                    <span class="my-booking-label">借用物品</span>
+                    <div class="equipment-chips">{% for name in row.equipment_names %}<span class="equipment-chip">{{ name }}</span>{% endfor %}</div>
+                </div>
+                {% endif %}
+            </div>
+
+            <div class="conflict-with">
+                <strong>這個時段已經有：</strong>
+                <ul>
+                    {% for course in row.courses %}
+                    <li><span class="conflict-tag conflict-tag--course">已確認排課</span> {{ course.title }}　{{ short_date(course.starts_at) }} {{ course.starts_at.strftime("%H:%M") }} ～ {{ course.ends_at.strftime("%H:%M") }}</li>
+                    {% endfor %}
+                    {% for other in row.others %}
+                    <li><span class="conflict-tag conflict-tag--{{ other.status_slug }}">{{ other.status }}</span>
+                        {{ other.applicant.display_name if other.applicant else '未知申請人' }}　{{ short_date(other.starts_at) }} {{ other.starts_at.strftime("%H:%M") }} ～ {{ other.ends_at.strftime("%H:%M") }}　{{ other.purpose }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <div class="admin-card-actions">
+                <form method="post" class="admin-action-form" data-review-form>
+                    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                    <input type="hidden" name="return_to" value="conflicts">
+                    <input type="text" name="review_note" aria-label="審核說明"
+                           placeholder="審核說明（通過可選填；不通過必須填寫原因）">
+                    <div class="admin-action-buttons">
+                        {% if row.blocked_by_course %}
+                        <span class="admin-action-hint">已有確認的排課，無法通過，只能不通過。</span>
+                        {% else %}
+                        <button type="submit" formaction="/bookings/admin/{{ booking.id }}/approve" name="force" value="1"
+                                class="booking-btn-primary"
+                                {% if row.has_approved %}data-confirm-force="這個時段已經有通過的借用，確定仍要通過這筆申請嗎？"{% endif %}>通過</button>
+                        {% endif %}
+                        <button type="submit" formaction="/bookings/admin/{{ booking.id }}/reject"
+                                class="booking-btn-danger" data-require-note="true">不通過</button>
+                    </div>
+                </form>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="my-booking-empty">
+        <p>目前沒有衝突的借用申請</p>
+        <span>有人在已被借用的時段仍然申請時，會出現在這裡。</span>
+    </div>
+    {% endif %}
+</div>
+
+<script>
+document.querySelectorAll("form[data-review-form]").forEach(function(form) {
+    form.addEventListener("submit", function(event) {
+        const submitter = event.submitter;
+        if (!submitter) return;
+        if (submitter.dataset.requireNote === "true") {
+            const noteInput = form.querySelector("input[name='review_note']");
+            if (!noteInput || !noteInput.value.trim()) {
+                event.preventDefault();
+                window.bookingDialog({title: "請填寫原因", message: "不通過時請填寫審核說明，讓申請人了解原因。"});
+                if (noteInput) noteInput.focus();
+            }
+        } else if (submitter.dataset.confirmForce) {
+            event.preventDefault();
+            window.bookingDialog({title: "確認通過", message: submitter.dataset.confirmForce,
+                okText: "仍要通過", cancelText: "取消"}).then(function(ok) {
+                if (!ok) return;
+                const hidden = document.createElement("input");
+                hidden.type = "hidden"; hidden.name = submitter.name; hidden.value = submitter.value;
+                form.appendChild(hidden);
+                form.action = submitter.getAttribute("formaction");
+                form.submit();
+            });
+        }
+    });
+});
+</script>
+{% endblock %}

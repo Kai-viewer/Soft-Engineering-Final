@@ -54,6 +54,46 @@
     return card;
   }
 
+
+  // 放大 / 縮小：網頁與手機都用右上角的按鈕（放大後可在圖上捲動）
+  function addZoom(frame) {
+    var scroller = frame.querySelector('.plan-wrap');
+    var stage = frame.querySelector('.plan-stage');
+    if (!scroller || !stage || frame.querySelector('.zoom-controls')) return;
+    var zoom = 1, MIN = 1, MAX = 3, STEP = 0.5;
+    var box = el('div', 'zoom-controls');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', '地圖縮放');
+    function button(text, label, onClick) {
+      var b = el('button', 'zoom-btn', text);
+      b.type = 'button';
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', onClick);
+      box.appendChild(b);
+      return b;
+    }
+    function apply(next) {
+      next = Math.min(MAX, Math.max(MIN, next));
+      if (next === zoom) return;
+      // 以目前畫面中心為基準縮放
+      var cx = (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth;
+      var cy = (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight;
+      zoom = next;
+      stage.style.setProperty('--zoom', zoom);
+      scroller.scrollLeft = cx * scroller.scrollWidth - scroller.clientWidth / 2;
+      scroller.scrollTop = cy * scroller.scrollHeight - scroller.clientHeight / 2;
+      plus.disabled = zoom >= MAX;
+      minus.disabled = zoom <= MIN;
+      reset.disabled = zoom === 1;
+    }
+    var plus = button('＋', '放大', function () { apply(zoom + STEP); });
+    var minus = button('－', '縮小', function () { apply(zoom - STEP); });
+    var reset = button('重設', '恢復原大小', function () { apply(1); });
+    minus.disabled = reset.disabled = true;
+    frame.insertBefore(box, frame.firstChild);
+  }
+  document.querySelectorAll('[data-plan]').forEach(addZoom);
+
   // stage＝外框 .plan-frame（不捲動）；平面圖在裡面的 .plan-wrap 捲動
   document.querySelectorAll('[data-plan]').forEach(function (stage) {
     var popup = stage.querySelector('.plan-popup');
