@@ -48,7 +48,7 @@ def test_room_marked_unbookable_cannot_receive_new_requests(starter):
     assert client.get(f"/bookings/{room_id}").status_code == 404
     response = client.post(f"/bookings/{room_id}/apply", data={
         "csrf_token": member["csrf_token"], "booking_date": datetime.now(TAIPEI).date(),
-        "start_time": "09:00", "end_time": "10:00", "purpose": "不可借用測試",
+        "start_time": "09:10", "end_time": "10:00", "purpose": "不可借用測試",
     })
     assert response.status_code == 404
     engine.dispose()
@@ -75,11 +75,11 @@ def test_confirmed_courses_and_bookings_cannot_claim_the_same_time(starter):
     assert 'class="booking-block course-occupied"' in week.text
     form = {"csrf_token": member["csrf_token"], "booking_date": day, "purpose": "借用流程驗收"}
     apply = f"/bookings/{room_id}/apply"
-    response = client.post(apply, data={**form, "start_time": "09:30", "end_time": "10:30"})
+    response = client.post(apply, data={**form, "start_time": "09:10", "end_time": "10:00"})
     assert response.status_code == 400
     assert "已確認排課" in response.json()["error"]
     # Adjacent reservations are allowed.
-    response = client.post(apply, data={**form, "start_time": "10:00", "end_time": "11:00"},
+    response = client.post(apply, data={**form, "start_time": "10:10", "end_time": "11:00"},
                            follow_redirects=False)
     assert response.status_code == 303
     _, admin = login(client, "admin")

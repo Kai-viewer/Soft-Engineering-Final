@@ -26,7 +26,7 @@ def test_bookings_require_login(starter):
         "/bookings/1",
         "/bookings/mine",
         "/bookings/admin",
-        "/bookings/equipment-availability?booking_date=2026-12-10&start_time=09:00&end_time=10:00",
+        "/bookings/equipment-availability?booking_date=2026-12-10&start_time=09:10&end_time=10:00",
     ):
         assert client.get(path, follow_redirects=False).status_code == 401
     assert client.post("/bookings/1/apply").status_code == 401
@@ -73,8 +73,8 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     base_form = {
         "csrf_token": csrf,
         "booking_date": future_day,
-        "start_time": "13:00",
-        "end_time": "15:00",
+        "start_time": "13:30",
+        "end_time": "15:20",
         "purpose": "系學會幹部會議",
         f"qty_{pointer_eq.id}": "3",
         f"qty_{laptop_eq.id}": "2",
@@ -84,7 +84,7 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     assert client.post(f"/bookings/{room1.id}/apply", data={**base_form, "booking_date": past_day}).status_code == 400
     past_today = client.post(
         f"/bookings/{room1.id}/apply",
-        data={**base_form, "booking_date": today_str, "start_time": "09:00", "end_time": "11:00"},
+        data={**base_form, "booking_date": today_str, "start_time": "09:10", "end_time": "11:00"},
     )
     assert past_today.status_code == 400
     assert "不能申請已過去的時段" in past_today.text
@@ -92,13 +92,17 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     assert client.post(f"/bookings/{room1.id}/apply", data={**base_form, "end_time": "13:00"}).status_code == 400
     assert client.post(f"/bookings/{room1.id}/apply", data={**base_form, "start_time": "07:30"}).status_code == 400
     assert client.post(f"/bookings/{room1.id}/apply", data={**base_form, "purpose": "   "}).status_code == 400
+    off_period = client.post(f"/bookings/{room1.id}/apply", data={**base_form, "start_time": "13:10"})
+    assert off_period.status_code == 400
+    assert "上課節次" in off_period.json()["error"]
+    assert client.post(f"/bookings/{room1.id}/apply", data={**base_form, "end_time": "15:00"}).status_code == 400
 
     ok = client.post(f"/bookings/{room1.id}/apply", data=base_form, follow_redirects=False)
     assert ok.status_code == 303
     assert f"/bookings/{room1.id}?week={future_day}&submitted=1" in ok.headers["location"]
 
     avail_overlap = client.get(
-        f"/bookings/equipment-availability?booking_date={future_day}&start_time=14:00&end_time=16:00"
+        f"/bookings/equipment-availability?booking_date={future_day}&start_time=14:30&end_time=16:20"
     ).json()["items"]
     by_code_overlap = {item["code"]: item for item in avail_overlap}
     assert by_code_overlap["DEMO-KEY"]["mandatory"] is True
@@ -106,7 +110,7 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     assert by_code_overlap["DEMO-LAPTOP"]["remaining_quantity"] == 3
 
     avail_later = client.get(
-        f"/bookings/equipment-availability?booking_date={future_day}&start_time=15:00&end_time=16:00"
+        f"/bookings/equipment-availability?booking_date={future_day}&start_time=15:30&end_time=16:20"
     ).json()["items"]
     by_code_later = {item["code"]: item for item in avail_later}
     assert by_code_later["DEMO-POINTER"]["remaining_quantity"] == 5
@@ -114,7 +118,7 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
 
     overlap = client.post(
         f"/bookings/{room1.id}/apply",
-        data={**base_form, "start_time": "14:00", "end_time": "16:00"},
+        data={**base_form, "start_time": "14:30", "end_time": "16:20"},
     )
     assert overlap.status_code == 400
     assert "此時段已有其他借用申請" in overlap.text
@@ -124,8 +128,8 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
         data={
             "csrf_token": csrf,
             "booking_date": future_day,
-            "start_time": "14:00",
-            "end_time": "16:00",
+            "start_time": "14:30",
+            "end_time": "16:20",
             "purpose": "超額借用",
             f"qty_{pointer_eq.id}": "3",
         },
@@ -138,8 +142,8 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
         data={
             "csrf_token": csrf,
             "booking_date": future_day,
-            "start_time": "14:00",
-            "end_time": "16:00",
+            "start_time": "14:30",
+            "end_time": "16:20",
             "purpose": "專題討論",
             f"qty_{pointer_eq.id}": "2",
             f"qty_{laptop_eq.id}": "0",
@@ -149,7 +153,7 @@ def test_member_booking_quantities_key_and_availability(starter, monkeypatch):
     assert other_room.status_code == 303
 
     avail_full = client.get(
-        f"/bookings/equipment-availability?booking_date={future_day}&start_time=14:00&end_time=15:00"
+        f"/bookings/equipment-availability?booking_date={future_day}&start_time=14:30&end_time=15:20"
     ).json()["items"]
     assert next(i for i in avail_full if i["code"] == "DEMO-POINTER")["remaining_quantity"] == 0
 
@@ -198,7 +202,7 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
         data={
             "csrf_token": member_csrf,
             "booking_date": today_str,
-            "start_time": "10:00",
+            "start_time": "10:10",
             "end_time": "12:00",
             "purpose": "今日個案研討",
             f"qty_{pointer_eq.id}": "2",
@@ -212,7 +216,7 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
         data={
             "csrf_token": teacher_csrf,
             "booking_date": future_day,
-            "start_time": "09:00",
+            "start_time": "09:10",
             "end_time": "11:00",
             "purpose": "教師社群聚會",
         },
@@ -279,7 +283,7 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
     ).status_code == 303
 
     avail_after_return = client.get(
-        f"/bookings/equipment-availability?booking_date={today_str}&start_time=10:00&end_time=12:00"
+        f"/bookings/equipment-availability?booking_date={today_str}&start_time=10:10&end_time=12:00"
     ).json()["items"]
     assert next(i for i in avail_after_return if i["code"] == "DEMO-POINTER")["remaining_quantity"] == 8
 
@@ -294,7 +298,7 @@ def test_admin_auto_approve_review_checkout_return_inventory_and_search(starter,
         data={
             "csrf_token": admin_csrf,
             "booking_date": future_day,
-            "start_time": "09:00",
+            "start_time": "09:10",
             "end_time": "11:00",
             "purpose": "管理員系務會議",
             f"qty_{pointer_eq.id}": "2",
@@ -321,7 +325,7 @@ def test_booking_rejects_bad_csrf_and_dates_without_errors(starter):
     client, _ = starter
     login(client, "member")
     room = client.get("/bookings", follow_redirects=False).headers["location"]
-    form = {"csrf_token": "測試", "booking_date": "2030-01-01", "start_time": "09:00",
+    form = {"csrf_token": "測試", "booking_date": "2030-01-01", "start_time": "09:10",
             "end_time": "10:00", "purpose": "x"}
     assert client.post(f"{room}/apply", data=form).status_code == 403
     response = client.get("/bookings/equipment-availability",
