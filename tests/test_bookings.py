@@ -327,3 +327,87 @@ def test_booking_rejects_bad_csrf_and_dates_without_errors(starter):
     response = client.get("/bookings/equipment-availability",
                           params={"booking_date": "0001-01-01", "start_time": "08:00", "end_time": "09:00"})
     assert response.status_code == 422
+
+
+def test_admin_sees_message_when_approving_booking_for_deactivated_room(starter):
+    from datetime import timezone
+
+    from sqlalchemy import update
+
+    from app.accounts.models import User
+
+    client, url = starter
+    engine = create_engine(url)
+    start = datetime.now(timezone.utc) + timedelta(days=30)
+    with Session(engine) as db, db.begin():
+        room = db.scalar(select(Room).where(Room.code == "DEMO-402"))
+        member = db.scalar(select(User).where(User.email == "member@example.test"))
+        booking = Booking(room_id=room.id, requester_id=member.id, starts_at=start,
+                          ends_at=start + timedelta(hours=1), purpose="停用前送出的申請")
+        db.add(booking)
+        db.flush()
+        booking_id = booking.id
+        db.execute(update(Room).where(Room.id == room.id).values(active=False))
+
+    csrf = login(client, "admin")
+    response = client.post(f"/bookings/admin/{booking_id}/approve", data={"csrf_token": csrf})
+    assert response.status_code == 409
+    assert response.headers["content-type"].startswith("text/html")
+    assert "這間教室已停用或不開放借用，無法核准" in response.text
+    assert "停用前送出的申請" in response.text
+
+    rejected = client.post(f"/bookings/admin/{booking_id}/reject",
+                           data={"csrf_token": csrf, "review_note": "教室已停用"}, follow_redirects=False)
+    assert rejected.status_code == 303
+    with Session(engine) as db:
+        assert db.get(Booking, booking_id).status == "rejected"
+    engine.dispose()
+
+
+def test_admin_list_puts_open_bookings_first_and_can_delete(starter):
+    from datetime import timezone
+
+    from app.accounts.models import User
+
+    client, url = starter
+    engine = create_engine(url)
+    now = datetime.now(timezone.utc)
+    with Session(engine) as db, db.begin():
+        room = db.scalar(select(Room).where(Room.code == "DEMO-402"))
+        member = db.scalar(select(User).where(User.email == "member@example.test"))
+        key = db.scalar(select(Equipment).where(Equipment.code == "DEMO-KEY"))
+
+        def add(purpose, status, starts_at, **extra):
+            booking = Booking(room_id=room.id, requester_id=member.id, starts_at=starts_at,
+                              ends_at=starts_at + timedelta(hours=1), purpose=purpose, status=status, **extra)
+            db.add(booking)
+            db.flush()
+            db.add(BookingItem(booking_id=booking.id, equipment_id=key.id, quantity=1))
+            return booking.id
+
+        later = now + timedelta(days=40)
+        add("已歸還的紀錄", "returned", later + timedelta(days=5), returned_at=now)
+        add("待領用的紀錄", "approved", later + timedelta(days=4))
+        add("借用中的紀錄", "checked_out", later + timedelta(days=3), checked_out_at=now)
+        add("逾期未還的紀錄", "checked_out", now - timedelta(days=2), checked_out_at=now - timedelta(days=2))
+        pending_id = add("待審核的紀錄", "pending", later)
+
+    csrf = login(client, "admin")
+    page = client.get("/bookings/admin").text
+    order = ["待審核的紀錄", "逾期未還的紀錄", "借用中的紀錄", "待領用的紀錄", "已歸還的紀錄"]
+    positions = [page.index(purpose) for purpose in order]
+    assert positions == sorted(positions)
+    assert "刪除借用紀錄" in page
+
+    deleted = client.post(f"/bookings/admin/{pending_id}/delete", data={"csrf_token": csrf}, follow_redirects=False)
+    assert deleted.status_code == 303 and "notice=deleted" in deleted.headers["location"]
+    with Session(engine) as db:
+        assert db.get(Booking, pending_id) is None
+        assert db.scalar(select(BookingItem).where(BookingItem.booking_id == pending_id)) is None
+    again = client.post(f"/bookings/admin/{pending_id}/delete", data={"csrf_token": csrf})
+    assert again.status_code == 404 and "可能已被刪除" in again.text
+
+    client.post("/logout", data={"csrf_token": csrf})
+    member_csrf = login(client, "member")
+    assert client.post(f"/bookings/admin/{pending_id}/delete", data={"csrf_token": member_csrf}).status_code == 403
+    engine.dispose()

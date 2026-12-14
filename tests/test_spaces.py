@@ -287,14 +287,15 @@ def test_bad_room_inputs_are_rejected_without_errors(spaces):
     assert room_by_code(client, "管228")["map_x"] == room["map_x"]
 
 
-def test_migration_removes_education_rooms_from_existing_databases(spaces):
+def test_migrations_delete_education_rooms_and_their_records(spaces):
     from datetime import datetime, timedelta, timezone
 
     from alembic import command
     from alembic.config import Config
 
     from app.accounts.models import User
-    from app.bookings.models import Booking
+    from app.bookings.models import Booking, BookingItem, Equipment
+    from app.scheduling.models import Course
     from app.spaces.models import Room, RoomFacility
 
     _, url = spaces
@@ -307,9 +308,17 @@ def test_migration_removes_education_rooms_from_existing_databases(spaces):
         db.flush()
         db.add(RoomFacility(room_id=unused.id, name="投影機"))
         member = db.scalar(select(User).where(User.email == "member@example.test"))
-        db.add(Booking(room_id=used.id, requester_id=member.id, starts_at=start,
-                       ends_at=start + timedelta(hours=1), purpose="舊紀錄"))
+        teacher = db.scalar(select(User).where(User.email == "teacher@example.test"))
+        booking = Booking(room_id=used.id, requester_id=member.id, starts_at=start,
+                          ends_at=start + timedelta(hours=1), purpose="舊紀錄")
+        db.add(booking)
+        db.flush()
+        key = db.scalar(select(Equipment).limit(1))
+        db.add(BookingItem(booking_id=booking.id, equipment_id=key.id, quantity=1))
+        db.add(Course(title="舊課程", teacher_id=teacher.id, room_id=used.id, starts_at=start,
+                      ends_at=start + timedelta(hours=2)))
         db.commit()
+        booking_id = booking.id
 
     config = Config("alembic.ini")
     command.downgrade(config, "0003")
@@ -319,6 +328,9 @@ def test_migration_removes_education_rooms_from_existing_databases(spaces):
         assert db.scalar(select(Room).where(Room.code == "教A000")) is None
         assert db.scalar(select(RoomFacility).where(RoomFacility.name == "投影機",
                                                     RoomFacility.room_id.not_in(select(Room.id)))) is None
-        assert db.scalar(select(Room.active).where(Room.code == "教A100")) is False
+        assert db.scalar(select(Room).where(Room.building == "教育學院")) is None
+        assert db.get(Booking, booking_id) is None
+        assert db.scalar(select(BookingItem).where(BookingItem.booking_id == booking_id)) is None
+        assert db.scalar(select(Course).where(Course.title == "舊課程")) is None
         assert db.scalar(select(Room.active).where(Room.code == "管228")) is True
     engine.dispose()

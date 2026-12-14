@@ -880,3 +880,28 @@ body.modal-open { overflow: hidden; }
     cursor: pointer;
 }
 .week-date-picker:focus-within #week-date-display { border-color: var(--bk-primary); box-shadow: 0 0 0 3px rgba(23, 100, 77, 0.14); }
+/* 管理員刪除借用紀錄：卡片底部細線 + 紅色小字 */
+.admin-delete-form {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--bk-line-soft);
+    text-align: right;
+}
+.admin-delete-link {
+    padding: 0;
+    color: var(--bk-overdue-border);
+    font-size: .78rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    cursor: pointer;
+}
+.admin-delete-link:hover {
+    color: #7b1e1e;
+    background: none;
+    box-shadow: none;
+    transform: none;
+}

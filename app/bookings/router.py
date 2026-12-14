@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import aliased
 
 from app.accounts.models import User
@@ -28,7 +28,11 @@ ADMIN_NOTICES = {
     "checked_out": "已註記領用借出。",
     "returned": "已確認註記歸還。",
     "equipment_updated": "已更新設備總庫存數量。",
+    "deleted": "已刪除該筆借用紀錄。",
 }
+
+# 管理頁排序：待審核 → 尚未歸還 → 借用中 → 待領用 → 其他紀錄
+ADMIN_PRIORITY = {"pending": 0, "overdue": 1, "checked-out": 2, "approved": 3}
 
 
 def is_mandatory_key(equipment: Equipment) -> bool:
@@ -301,6 +305,8 @@ def render_admin_overview(
                 (booking, room, applicant, reviewer, equipment_names, display_status, status_slug)
             )
 
+    filtered_results.sort(key=lambda result: ADMIN_PRIORITY.get(result[6], 9))
+
     booking_rows = [
         {
             "booking": booking,
@@ -338,6 +344,32 @@ def render_admin_overview(
             "notice_message": ADMIN_NOTICES.get(notice or "", ""),
             "error_message": error or "",
         },
+        status_code=status_code,
+    )
+
+
+def admin_action_error(
+    request: Request,
+    user: User,
+    db: Db,
+    message: str,
+    status_code: int,
+    status_filter: str,
+    room_filter: str,
+    week_filter: str,
+    q_filter: str,
+):
+    """管理員操作失敗時留在借用管理頁，並在頁面上方顯示原因（不顯示 JSON 錯誤頁）"""
+    db.rollback()
+    return render_admin_overview(
+        request,
+        user,
+        db,
+        status=status_filter,
+        room_id=room_filter or None,
+        week=week_filter or None,
+        q=q_filter,
+        error=message,
         status_code=status_code,
     )
 
@@ -458,15 +490,20 @@ def booking_approve(
     verify_csrf(request, csrf_token)
     booking = db.get(Booking, booking_id)
     if booking is None:
-        raise HTTPException(status_code=404, detail="找不到借用申請")
+        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
     room = lock_room(db, booking.room_id)
     if room is None or not room.active or not room.bookable:
-        raise HTTPException(status_code=409, detail="這間教室目前不開放借用")
+        return admin_action_error(
+            request, user, db,
+            "這間教室已停用或不開放借用，無法核准。請改按「退件」並填寫原因。", 409, status_filter, room_filter, week_filter, q_filter,
+        )
     db.refresh(booking)
     if booking.status != "pending":
-        raise HTTPException(status_code=400, detail="只有審核中的申請可以核准")
+        return admin_action_error(request, user, db, "只有審核中的申請可以核准，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
     if db.scalar(confirmed_courses(booking.room_id, booking.starts_at, booking.ends_at).limit(1)) is not None:
-        raise HTTPException(status_code=409, detail="此時段已有已確認排課")
+        return admin_action_error(
+            request, user, db, "此時段已有已確認的排課，無法核准。請改按「退件」並填寫原因。", 409, status_filter, room_filter, week_filter, q_filter,
+        )
 
     conflict = db.scalar(
         select(Booking.id)
@@ -480,7 +517,9 @@ def booking_approve(
         .limit(1)
     )
     if conflict is not None:
-        raise HTTPException(status_code=400, detail="此時段已有已核准或借用中的紀錄")
+        return admin_action_error(
+            request, user, db, "此時段已有已核准或借用中的紀錄，無法核准。請改按「退件」並填寫原因。", 400, status_filter, room_filter, week_filter, q_filter,
+        )
 
     booking.status = "approved"
     booking.review_note = review_note.strip() or None
@@ -510,9 +549,9 @@ def booking_reject(
     verify_csrf(request, csrf_token)
     booking = db.get(Booking, booking_id)
     if booking is None:
-        raise HTTPException(status_code=404, detail="找不到借用申請")
+        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
     if booking.status != "pending":
-        raise HTTPException(status_code=400, detail="只有審核中的申請可以退件")
+        return admin_action_error(request, user, db, "只有審核中的申請可以退件，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
 
     note = review_note.strip()
     if not note:
@@ -556,9 +595,9 @@ def booking_checkout(
     expire_uncollected_bookings(db)
     booking = db.get(Booking, booking_id)
     if booking is None:
-        raise HTTPException(status_code=404, detail="找不到借用申請")
+        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
     if booking.status != "approved":
-        raise HTTPException(status_code=400, detail="只有已核准的借用可以註記借出")
+        return admin_action_error(request, user, db, "只有已核准的借用可以註記借出，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
 
     booking.status = "checked_out"
     booking.checked_out_at = datetime.now(timezone.utc)
@@ -586,9 +625,9 @@ def booking_return(
     verify_csrf(request, csrf_token)
     booking = db.get(Booking, booking_id)
     if booking is None:
-        raise HTTPException(status_code=404, detail="找不到借用申請")
+        return admin_action_error(request, user, db, "找不到這筆借用申請，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
     if booking.status != "checked_out":
-        raise HTTPException(status_code=400, detail="只有借用中的紀錄可以註記歸還")
+        return admin_action_error(request, user, db, "只有借用中的紀錄可以註記歸還，請重新整理頁面。", 400, status_filter, room_filter, week_filter, q_filter)
 
     booking.status = "returned"
     booking.returned_at = datetime.now(timezone.utc)
@@ -597,6 +636,32 @@ def booking_return(
 
     return RedirectResponse(
         url=admin_redirect_url("returned", status_filter, room_filter, week_filter, q_filter),
+        status_code=303,
+    )
+
+
+@router.post("/bookings/admin/{booking_id:int}/delete")
+def booking_delete(
+    request: Request,
+    booking_id: int,
+    user: Admin,
+    db: Db,
+    csrf_token: str = Form(...),
+    status_filter: str = Form(default="all"),
+    room_filter: str = Form(default=""),
+    week_filter: str = Form(default=""),
+    q_filter: str = Form(default=""),
+):
+    verify_csrf(request, csrf_token)
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        return admin_action_error(request, user, db, "找不到這筆借用紀錄，可能已被刪除，請重新整理頁面。", 404, status_filter, room_filter, week_filter, q_filter)
+
+    db.execute(delete(BookingItem).where(BookingItem.booking_id == booking.id))
+    db.delete(booking)
+    db.commit()
+    return RedirectResponse(
+        url=admin_redirect_url("deleted", status_filter, room_filter, week_filter, q_filter),
         status_code=303,
     )
 
