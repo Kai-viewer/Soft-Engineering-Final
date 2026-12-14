@@ -72,9 +72,9 @@ def test_visitor_can_search_without_login(spaces):
     assert page.status_code == 200
     assert "賈伯斯廳" in page.text
     assert "/spaces/static/spaces.css" in page.text and 'class="spaces-nav"' in page.text
-    # Google 地圖已移到樓層平面圖頁，查詢頁只留連結
-    assert "building_map.png" not in page.text
-    assert 'href="/rooms/floorplan#map"' in page.text
+    # 樓層平面圖與 Google 地圖併入首頁：先平面圖，再 360° 總覽，最後是教室卡片
+    assert "building_map.png" in page.text and 'class="zoom-controls"' not in page.text
+    assert page.text.index('id="map"') < page.text.index("管院 360° 總覽") < page.text.index('class="room-grid"')
 
     big = client.get("/api/rooms", params={"min_cap": 200}).json()
     assert big and all(r["capacity"] >= 200 for r in big)
@@ -104,7 +104,7 @@ def test_room_detail_floor_plan_and_static_files(spaces):
     assert "管院 360° 總覽" in overview.text and "待開發" in overview.text
     assert 'id="panorama"' in overview.text
 
-    plan = client.get("/rooms/floorplan", params={"floor": 2})
+    plan = client.get("/rooms", params={"floor": 2})
     # 地圖與平面圖各一組 2F 的 15 間教室
     assert plan.text.count('class="room-dot"') == 30 and plan.text.count('class="plan-info"') == 2
 
@@ -215,7 +215,7 @@ def test_map_on_floor_plan_page_follows_the_selected_floor(spaces):
     client, _ = spaces
     for floor in (-1, 1, 2, 3, 4):
         rooms = client.get("/api/rooms", params={"floor": floor, "building": "管理學院"}).json()
-        page = client.get("/rooms/floorplan", params={"floor": floor}).text
+        page = client.get("/rooms", params={"floor": floor}).text
         site_map = page.split('id="plan"')[0]
         assert "/spaces/static/building_map.png" in site_map
         marked = [r for r in rooms if r["map_x"] is not None]
@@ -224,7 +224,7 @@ def test_map_on_floor_plan_page_follows_the_selected_floor(spaces):
             assert f'href="/rooms/{room["id"]}"' in site_map
         # 出入口按鈕可切換樓層，目前樓層的按鈕會標示
         for target in (-1, 1, 2):
-            assert f'href="/rooms/floorplan?floor={target}#map"' in site_map
+            assert f'href="/rooms?floor={target}#map"' in site_map
         assert ('aria-current="page"' in site_map.split('class="plan-frame site-map')[1]) == (floor in (-1, 1, 2))
 
 
@@ -250,7 +250,7 @@ def test_login_sends_only_admins_to_the_management_page(spaces, role, landing):
 def test_admin_has_no_search_or_floor_plan_pages(spaces):
     client, _ = spaces
     room = room_by_code(client, "管228")
-    public_links = ('href="/rooms"', 'href="/rooms/floorplan')
+    public_links = ('href="/rooms"',)
 
     visitor = client.get("/rooms")
     assert all(link in visitor.text for link in public_links)
@@ -272,7 +272,8 @@ def test_other_accounts_keep_the_public_pages(spaces, role):
     client, _ = spaces
     login(client, role)
     assert client.get("/rooms", follow_redirects=False).status_code == 200
-    assert client.get("/rooms/floorplan", follow_redirects=False).status_code == 200
+    old = client.get("/rooms/floorplan?floor=3", follow_redirects=False)
+    assert old.status_code == 303 and old.headers["location"] == "/rooms?floor=3#map"
     assert 'href="/rooms"' in client.get("/").text
 
 

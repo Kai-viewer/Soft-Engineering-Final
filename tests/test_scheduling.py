@@ -133,3 +133,116 @@ def test_move_across_noon_keeps_period_count(starter):
     response = client.post(path, json=move, headers=headers)
     assert response.status_code == 200
     assert response.json()["ends_at"] == f"{day}T16:20:00"
+
+
+def _booking_on(engine, room_id, day, start, end, status="approved"):
+    from app.accounts.models import User
+    from app.bookings.models import Booking
+
+    with Session(engine) as db, db.begin():
+        member = db.scalar(select(User).where(User.email == "member@example.test"))
+        db.add(Booking(
+            room_id=room_id, requester_id=member.id, status=status, purpose="既有借用",
+            starts_at=datetime.fromisoformat(f"{day}T{start}+08:00").astimezone(timezone.utc),
+            ends_at=datetime.fromisoformat(f"{day}T{end}+08:00").astimezone(timezone.utc),
+        ))
+
+
+def test_weekly_repeat_creates_courses_and_asks_before_booking_conflicts(starter):
+    client, url = starter
+    engine = create_engine(url)
+    with Session(engine) as db:
+        room_id = db.scalar(select(Room.id).where(Room.code == "DEMO-301"))
+        teacher_id = db.scalar(select(User.id).where(User.email == "teacher@example.test"))
+    day = datetime.now(TAIPEI).date() + timedelta(days=14)
+    csrf = login(client, "admin")
+    fields = {"title": "每週固定課", "room_id": room_id, "starts_at": f"{day}T09:10",
+              "ends_at": f"{day}T10:00", "status": "confirmed", "csrf_token": csrf,
+              "repeat_weekly": "1", "repeat_weeks": "4", "teacher_id": teacher_id}
+    assert client.post("/scheduling/courses", data={**fields, "repeat_weeks": "1"}).status_code == 422
+    assert client.post("/scheduling/courses", data={**fields, "repeat_weeks": "99"}).status_code == 422
+
+    # 第三週已經有人借用：先彈窗詢問，沒有確認就不建立任何課程
+    _booking_on(engine, room_id, day + timedelta(weeks=2), "09:10", "10:00")
+    asked = client.post("/scheduling/courses", data=fields)
+    assert asked.status_code == 409
+    assert "這個時段已經有借用了" in asked.text and "data-conflict-force" in asked.text
+    with Session(engine) as db:
+        assert db.scalars(select(Course).where(Course.title == "每週固定課")).all() == []
+
+    # 按「仍然借用」：四週都建立，既有借用保留，等管理員到衝突名單處理
+    forced = client.post("/scheduling/courses", data={**fields, "force": "1"}, follow_redirects=False)
+    assert forced.status_code == 303
+    with Session(engine) as db:
+        courses = db.scalars(select(Course).where(Course.title == "每週固定課").order_by(Course.starts_at)).all()
+        assert len(courses) == 4
+        assert [(c.starts_at - courses[0].starts_at).days for c in courses] == [0, 7, 14, 21]
+        assert {c.room_id for c in courses} == {room_id}
+    engine.dispose()
+
+
+def test_batch_move_is_all_or_nothing_and_confirms_booking_conflicts(starter):
+    client, url = starter
+    engine = create_engine(url)
+    with Session(engine) as db, db.begin():
+        teacher_id = db.scalar(select(User.id).where(User.email == "teacher@example.test"))
+        room_id = db.scalar(select(Room.id).where(Room.code == "DEMO-301"))
+        day = datetime.now(TAIPEI).date() + timedelta(days=21)
+        ids = []
+        for title, start, end in (("甲課", "09:10", "10:00"), ("乙課", "10:10", "11:00")):
+            course = Course(title=title, teacher_id=teacher_id, room_id=room_id, status="confirmed",
+                            starts_at=datetime.fromisoformat(f"{day}T{start}+08:00").astimezone(timezone.utc),
+                            ends_at=datetime.fromisoformat(f"{day}T{end}+08:00").astimezone(timezone.utc))
+            db.add(course)
+            db.flush()
+            ids.append(course.id)
+    csrf = login(client, "admin")
+    headers = {"X-CSRF-Token": csrf}
+    other_day = day + timedelta(days=1)
+
+    def move(course_id, new_start, old_start, old_end):
+        return {"course_id": course_id, "starts_at": f"{other_day}T{new_start}",
+                "original_start": f"{day}T{old_start}", "original_end": f"{day}T{old_end}"}
+
+    good_a = move(ids[0], "13:30", "09:10", "10:00")
+    good_b = move(ids[1], "14:30", "10:10", "11:00")
+    assert client.post("/scheduling/courses/move-batch", json={"moves": [good_a]}).status_code == 403
+    assert client.post("/scheduling/courses/move-batch", json={"moves": []}, headers=headers).status_code == 422
+
+    # 其中一筆資料過期 → 全部都不儲存
+    stale = {**good_b, "original_start": f"{day}T11:10"}
+    failed = client.post("/scheduling/courses/move-batch", json={"moves": [good_a, stale]}, headers=headers)
+    assert failed.status_code == 409
+    with Session(engine) as db:
+        assert db.get(Course, ids[0]).starts_at.replace(tzinfo=timezone.utc) == \
+            datetime.fromisoformat(f"{day}T01:10+00:00")
+
+    # 新時段已有借用 → 要確認，確認前不儲存
+    _booking_on(engine, room_id, other_day, "13:30", "14:20")
+    asked = client.post("/scheduling/courses/move-batch", json={"moves": [good_a, good_b]}, headers=headers)
+    assert asked.status_code == 409 and asked.json()["conflict"] is True and "甲課" in asked.json()["detail"]
+    with Session(engine) as db:
+        assert db.get(Course, ids[0]).starts_at.replace(tzinfo=timezone.utc) == \
+            datetime.fromisoformat(f"{day}T01:10+00:00")
+
+    saved = client.post("/scheduling/courses/move-batch", json={"moves": [good_a, good_b], "force": True},
+                        headers=headers)
+    assert saved.status_code == 200 and len(saved.json()["moved"]) == 2
+    with Session(engine) as db:
+        assert db.get(Course, ids[0]).starts_at.replace(tzinfo=timezone.utc) == \
+            datetime.fromisoformat(f"{other_day}T05:30+00:00")
+        assert db.get(Course, ids[1]).starts_at.replace(tzinfo=timezone.utc) == \
+            datetime.fromisoformat(f"{other_day}T06:30+00:00")
+    engine.dispose()
+
+
+def test_course_list_has_inline_edit_rows_and_week_has_edit_bar(starter):
+    client, _ = starter
+    login(client, "admin")
+    page = client.get("/scheduling/courses").text
+    assert "data-edit-toggle" in page and 'class="schedule-inline"' in page
+    assert "data-picker-from" in page and "儲存修改" in page
+    week = client.get("/scheduling").text
+    assert "data-edit-bar" in week and "data-edit-start" in week
+    login(client, "teacher")
+    assert "data-edit-bar" not in client.get("/scheduling").text

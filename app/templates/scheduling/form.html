@@ -1,23 +1,15 @@
 {% extends "scheduling/layout.html" %}
+{% from "scheduling/_macros.html" import period_fields %}
 {% block heading %}{{ '編輯課程' if course else '新增課程' }}{% endblock %}
 {% block schedule_content %}
   <p>日期與時間使用台北時間。{% if user.role == 'teacher' %}新增或調整後，課程會列為待確認。{% endif %}</p>
-  <p id="course-period-hint">請填同一天的節次時間。06:10 至 13:00 的節次從 :10 開始、整點結束。13:30 至 22:20 的節次從 :30 開始、次小時 :20 結束。</p>
+  <p id="course-period-hint">依暨大上課節次選擇：選一個日期，再選開始節次和結束節次（例如第 a 節 08:10 ～ 第 b 節下課 10:00）。</p>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/scheduling/courses{% if course %}/{{ course.id }}{% endif %}" class="panel schedule-form">
     <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
     <label for="course-title">課程名稱</label>
     <input id="course-title" name="title" maxlength="150" value="{{ fields.title }}" required>
-    <div class="schedule-form-row">
-      <div>
-        <label for="starts-at">開課日期與時間</label>
-        <input id="starts-at" type="datetime-local" name="starts_at" value="{{ fields.starts_at }}" step="60" aria-describedby="course-period-hint" required>
-      </div>
-      <div>
-        <label for="ends-at">下課日期與時間</label>
-        <input id="ends-at" type="datetime-local" name="ends_at" value="{{ fields.ends_at }}" step="60" aria-describedby="course-period-hint" required>
-      </div>
-    </div>
+    {{ period_fields('main', fields.starts_at, fields.ends_at, period_options) }}
     <p class="schedule-duration" data-duration aria-live="polite" hidden></p>
     <label for="room-id">{{ '教室' if user.role == 'admin' else '希望使用的教室' }}</label>
     <select id="room-id" name="room_id" required>
@@ -47,11 +39,39 @@
         </div>
       </div>
     {% endif %}
+    {% if not course %}
+      <div class="schedule-repeat">
+        <label class="schedule-check">
+          <input type="checkbox" name="repeat_weekly" value="1" data-repeat-toggle{% if fields.repeat_weekly == '1' %} checked{% endif %}>
+          固定每週這個時間與教室都借用
+        </label>
+        <div class="schedule-repeat-weeks" data-repeat-weeks{% if fields.repeat_weekly != '1' %} hidden{% endif %}>
+          <label for="repeat-weeks">連續幾週（含本週）</label>
+          <input id="repeat-weeks" type="number" name="repeat_weeks" min="2" max="{{ max_repeat_weeks }}" value="{{ fields.repeat_weeks }}">
+          <p class="small">會在之後每週的同一天、同一節次，替這間教室各排一堂課。如果其中有時段已有借用，會先彈窗請你確認。</p>
+        </div>
+      </div>
+    {% endif %}
+    <input type="hidden" name="force" value="" data-force-field>
     <div class="schedule-actions">
       <button type="submit">儲存課程</button>
       <a class="secondary" href="/scheduling/courses">取消</a>
     </div>
   </form>
+  {% if conflict_dates %}
+    <div class="schedule-dialog-overlay" data-conflict-dialog role="alertdialog" aria-modal="true" aria-labelledby="conflict-title">
+      <div class="schedule-dialog">
+        <h3 id="conflict-title">這個時段已經有借用了</h3>
+        <p>以下時段在這間教室已有借用申請或借用紀錄：</p>
+        <ul>{% for item in conflict_dates %}<li>{{ item }}</li>{% endfor %}</ul>
+        <p>仍然要排課並借用嗎？確定後仍會建立課程，衝突的借用會列入「借用衝突名單」，由管理員決定通過或不通過。</p>
+        <div class="schedule-actions">
+          <button type="button" data-conflict-force>仍然借用</button>
+          <button type="button" class="secondary" data-conflict-cancel>取消</button>
+        </div>
+      </div>
+    </div>
+  {% endif %}
   {% if course %}
     <details class="schedule-delete">
       <summary>刪除課程</summary>

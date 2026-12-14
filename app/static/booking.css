@@ -905,3 +905,35 @@ body.modal-open { overflow: hidden; }
     box-shadow: none;
     transform: none;
 }
+
+/* ---------- 設備總覽 ---------- */
+.equipment-overview { margin: 0 0 1rem; padding: 1rem 1.1rem; background: #fff; border: 1px solid var(--bk-line-soft, #dfe7e2); border-radius: 14px; }
+.equipment-overview h2 { margin: 0 0 .6rem; font-size: 1.05rem; }
+.equipment-overview h2 small { margin-left: .5rem; font-weight: 400; color: #5b6b63; font-size: .8rem; }
+.equipment-overview-list { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.equipment-overview-list li { display: flex; gap: .6rem; align-items: baseline; padding: .35rem .8rem; border-radius: 999px;
+  background: #eef6f1; border: 1px solid #cfe3d7; }
+.equipment-overview-list li.is-low { background: #fff6e5; border-color: #f0d9a8; }
+.equipment-overview-list li.is-empty { background: #fdecec; border-color: #f1c4c4; }
+.equipment-overview-count strong { font-size: 1.05rem; }
+.inventory-remaining { display: block; font-weight: 400; color: #5b6b63; }
+
+/* ---------- 彈出視窗與結果橫幅 ---------- */
+.booking-dialog-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem;
+  background: rgba(20, 30, 25, .45); }
+.booking-dialog { width: min(26rem, 100%); padding: 1.25rem 1.4rem; background: #fff; border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .3); }
+.booking-dialog h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
+.booking-dialog p { margin: 0 0 1rem; line-height: 1.6; white-space: pre-line; }
+.booking-dialog-actions { display: flex; justify-content: flex-end; gap: .6rem; flex-wrap: wrap; }
+.booking-result { font-weight: 600; }
+.booking-result--success { background: #e6f4ea; border-color: #9fd2ae; color: #1b5e34; }
+.booking-result--error { background: #fdecec; border-color: #eba9a9; color: #8a1f1f; }
+
+/* ---------- 衝突名單 ---------- */
+.conflict-with { margin: .8rem 0 0; padding: .7rem .9rem; background: #fff8ec; border: 1px solid #f0d9a8; border-radius: 10px; }
+.conflict-with ul { margin: .4rem 0 0; padding-left: 1.1rem; }
+.conflict-with li { margin: .25rem 0; }
+.conflict-tag { display: inline-block; padding: 0 .5rem; border-radius: 999px; font-size: .78rem; font-weight: 700; background: #e6f4ea; color: #1b5e34; }
+.conflict-tag--pending { background: #fff0c2; color: #7a5a00; }
+.conflict-tag--course { background: #e3ecff; color: #1d3f8f; }

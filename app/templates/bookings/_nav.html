@@ -21,5 +21,11 @@
         <span class="nav-badge">{{ pending_count }}</span>
         {% endif %}
     </a>
+    <a
+        href="/bookings/admin/conflicts"
+        {% if active_tab == 'conflicts' %}aria-current="page"{% endif %}
+    >
+        衝突名單
+    </a>
     {% endif %}
 </nav>

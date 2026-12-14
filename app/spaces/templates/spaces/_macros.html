@@ -6,9 +6,9 @@
 {{ r.code }}{% if r.alias %} <span class="alias">{{ r.alias }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro floor_tabs(floors, current, base) -%}
+{% macro floor_tabs(floors, current, base, anchor='') -%}
 <nav class="tabs" aria-label="樓層">
-  {% for fl in floors %}<a href="{{ base }}?floor={{ fl }}" {% if fl == current %}aria-current="page"{% endif %}>{{ fl | floor }}</a>{% endfor %}
+  {% for fl in floors %}<a href="{{ base }}?floor={{ fl }}{{ anchor }}" {% if fl == current %}aria-current="page"{% endif %}>{{ fl | floor }}</a>{% endfor %}
 </nav>
 {%- endmacro %}
 

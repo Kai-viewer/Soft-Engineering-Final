@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, NaiveDatetime
 from sqlalchemy import or_, select, update
 
@@ -33,12 +33,29 @@ class CourseForm(BaseModel):
     teacher_id: str = ""
     status: str = "requested"
     csrf_token: str = ""
+    repeat_weekly: str = ""
+    repeat_weeks: str = "16"
+    force: str = ""
 
 
 class CourseMove(BaseModel):
     starts_at: NaiveDatetime
     original_start: NaiveDatetime
     original_end: NaiveDatetime
+
+
+class BatchMove(CourseMove):
+    course_id: int
+
+
+class BatchMoves(BaseModel):
+    moves: list[BatchMove]
+    force: bool = False
+
+
+PERIOD_OPTIONS = tuple((code, clock(start), clock(end)) for code, start, end in PERIODS)
+MAX_REPEAT_WEEKS = 52
+WEEKDAY_NAMES = "一二三四五六日"
 
 
 def checked_csrf(login: ActiveSession, token: str) -> None:
@@ -101,8 +118,15 @@ def courses_page(request: Request, db: Db, user: Editor):
     query = course_rows
     if user.role != "admin":
         query = query.where(Course.teacher_id == user.id)
+    teachers = []
+    if user.role == "admin":
+        teachers = db.scalars(select(User).where(
+            (User.role == "teacher") & (User.status == "approved")
+        ).order_by(User.display_name, User.id)).all()
     return templates.TemplateResponse(request, "scheduling/courses.html", {
-        "rows": db.execute(query).all(), "statuses": STATUSES,
+        "rows": db.execute(query).all(), "statuses": STATUSES, "local_value": local_value,
+        "rooms": db.scalars(select(Room).order_by(Room.code)).all(), "teachers": teachers,
+        "period_options": PERIOD_OPTIONS,
     })
 
 
@@ -123,7 +147,7 @@ def conflicts_page(request: Request, db: Db, user: Admin):
 
 def render_form(request: Request, db: Db, user: User, course: Course | None = None,
                 fields: CourseForm | None = None, error: str | None = None,
-                error_status: int = 422):
+                error_status: int = 422, conflict_dates: list[str] | None = None):
     rooms = select(Room).where(Room.active.is_(True))
     if course is not None:
         rooms = select(Room).where(or_(Room.active.is_(True), Room.id == course.room_id))
@@ -147,7 +171,9 @@ def render_form(request: Request, db: Db, user: User, course: Course | None = No
     return templates.TemplateResponse(request, "scheduling/form.html", {
         "course": course, "fields": fields, "teachers": teachers, "statuses": STATUSES,
         "rooms": db.scalars(rooms.order_by(Room.code)).all(), "error": error,
-    }, status_code=error_status if error else 200)
+        "period_options": PERIOD_OPTIONS, "conflict_dates": conflict_dates or [],
+        "max_repeat_weeks": MAX_REPEAT_WEEKS,
+    }, status_code=409 if conflict_dates else (error_status if error else 200))
 
 
 @router.get("/courses/new")
@@ -197,18 +223,37 @@ def save_course(request: Request, db: Db, user: User, fields: CourseForm, course
     ) == (title, room.id, start, end):
         return redirect("/scheduling/courses")
 
+    repeats = 1
+    if course is None and fields.repeat_weekly == "1":
+        weeks = fields.repeat_weeks.strip()
+        if not (weeks.isascii() and weeks.isdecimal() and 2 <= int(weeks) <= MAX_REPEAT_WEEKS):
+            return render_form(request, db, user, course, fields,
+                               f"每週固定借用的週數請填 2 到 {MAX_REPEAT_WEEKS} 之間的整數。")
+        repeats = int(weeks)
+    occurrences = [
+        (start + timedelta(weeks=week), end + timedelta(weeks=week)) for week in range(repeats)
+    ]
+
     if status == "confirmed":
         room = lock_room(db, room.id)
         if room is None or (not room.active and (course is None or room.id != course.room_id)):
             return render_form(request, db, user, course, fields, "請選擇可使用的教室。")
-        if has_active_booking(db, room.id, start, end):
-            return render_form(request, db, user, course, fields, "此時段已有借用申請或借用紀錄。", error_status=409)
+        clashes = [
+            f"{local_datetime(first):%m/%d}（週{WEEKDAY_NAMES[local_datetime(first).weekday()]}）"
+            f"{local_datetime(first):%H:%M}～{local_datetime(last):%H:%M}"
+            for first, last in occurrences if has_active_booking(db, room.id, first, last)
+        ]
+        if clashes and fields.force != "1":
+            # 已有借用：回到表單並彈窗詢問；選擇「仍然借用」後帶 force=1 重新送出，衝突會列入衝突名單
+            return render_form(request, db, user, course, fields, conflict_dates=clashes)
 
-    if course is None:
-        course = Course()
-        db.add(course)
-    course.title, course.room_id, course.teacher_id = title, room.id, teacher_id
-    course.starts_at, course.ends_at, course.status = start, end, status
+    if course is not None:
+        course.title, course.room_id, course.teacher_id = title, room.id, teacher_id
+        course.starts_at, course.ends_at, course.status = start, end, status
+    else:
+        for first, last in occurrences:
+            db.add(Course(title=title, room_id=room.id, teacher_id=teacher_id,
+                          starts_at=first, ends_at=last, status=status))
     db.commit()
     return redirect("/scheduling/courses")
 
@@ -218,6 +263,34 @@ def create_course(request: Request, db: Db, user: Editor, login: ActiveSession,
                   fields: Annotated[CourseForm, Form()]):
     checked_csrf(login, fields.csrf_token)
     return save_course(request, db, user, fields)
+
+
+@router.post("/courses/move-batch")
+def move_courses(db: Db, user: Admin, login: ActiveSession, batch: BatchMoves,
+                 x_csrf_token: Annotated[str, Header()] = ""):
+    """週曆編輯模式按「儲存」時一次送出所有調整；任何一筆失敗就全部不儲存。"""
+    checked_csrf(login, x_csrf_token)
+    if not batch.moves:
+        raise HTTPException(422, "沒有需要儲存的調整")
+    if len({move.course_id for move in batch.moves}) != len(batch.moves):
+        raise HTTPException(422, "同一門課程重複調整")
+    clashes: list[str] = []
+    results = []
+    try:
+        for move in batch.moves:
+            course, next_start, next_end, clash = apply_move(db, user, move.course_id, move, batch.force)
+            if clash and not batch.force:
+                clashes.append(course.title)
+            results.append({"id": course.id, "starts_at": local_value(next_start), "ends_at": local_value(next_end)})
+        if clashes:
+            db.rollback()
+            return JSONResponse({"conflict": True, "courses": clashes,
+                                 "detail": "以下課程的新時段已有借用紀錄：" + "、".join(clashes)}, status_code=409)
+        db.commit()
+    except HTTPException as error:
+        db.rollback()
+        raise error
+    return {"moved": results}
 
 
 @router.post("/courses/{course_id}")
@@ -235,10 +308,8 @@ def delete_course(db: Db, user: Editor, login: ActiveSession, course_id: int, cs
     return redirect("/scheduling/courses")
 
 
-@router.post("/courses/{course_id}/move")
-def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, change: CourseMove,
-                x_csrf_token: Annotated[str, Header()] = ""):
-    checked_csrf(login, x_csrf_token)
+def apply_move(db: Db, user: User, course_id: int, change: CourseMove, force: bool) -> tuple[Course, datetime, datetime, bool]:
+    """檢查並套用一筆課程移動（尚未 commit）。最後一個回傳值表示新時段與既有借用衝突。"""
     course = owned_course(db, user, course_id)
     # Compare the times in the same statement as the update so two simultaneous
     # moves cannot silently overwrite one another.
@@ -255,10 +326,12 @@ def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, chang
     if next_end is None:
         raise HTTPException(422, "請選擇能容納所有節次的上課時間；舊時段可在編輯課程中調整。")
     next_end = next_end.astimezone(timezone.utc)
+    clash = False
     if course.status == "confirmed":
         lock_room(db, course.room_id)
-        if has_active_booking(db, course.room_id, next_start, next_end):
-            raise HTTPException(409, "此時段已有借用申請或借用紀錄。")
+        clash = has_active_booking(db, course.room_id, next_start, next_end)
+        if clash and not force:
+            return course, next_start, next_end, True
     updated = db.execute(
         update(Course)
         .where(
@@ -271,5 +344,16 @@ def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, chang
     ).scalar_one_or_none()
     if updated is None:
         raise HTTPException(409, "課程時間已變更，請重新整理週曆")
+    return course, next_start, next_end, clash
+
+
+@router.post("/courses/{course_id}/move")
+def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, change: CourseMove,
+                x_csrf_token: Annotated[str, Header()] = ""):
+    checked_csrf(login, x_csrf_token)
+    course, next_start, next_end, clash = apply_move(db, user, course_id, change, False)
+    if clash:
+        db.rollback()
+        raise HTTPException(409, "此時段已有借用申請或借用紀錄。")
     db.commit()
     return {"starts_at": local_value(next_start), "ends_at": local_value(next_end)}

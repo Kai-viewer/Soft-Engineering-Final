@@ -24,6 +24,66 @@
         weekDateInput.addEventListener("change", updateWeekDateWeekday);
     }
 
+
+    // 彈出視窗：共用的小提示 / 確認（取代瀏覽器內建 alert / confirm）
+    function showDialog(options) {
+        return new Promise(function(resolve) {
+            const overlay = document.createElement("div");
+            overlay.className = "booking-dialog-overlay";
+            const box = document.createElement("div");
+            box.className = "booking-dialog";
+            box.setAttribute("role", "alertdialog");
+            box.setAttribute("aria-modal", "true");
+            const title = document.createElement("h3");
+            title.textContent = options.title || "提示";
+            const body = document.createElement("p");
+            body.textContent = options.message;
+            const actions = document.createElement("div");
+            actions.className = "booking-dialog-actions";
+            function done(result) {
+                overlay.remove();
+                document.removeEventListener("keydown", onKey);
+                resolve(result);
+            }
+            function onKey(event) { if (event.key === "Escape") done(false); }
+            if (options.cancelText) {
+                const cancel = document.createElement("button");
+                cancel.type = "button";
+                cancel.className = "booking-btn-secondary";
+                cancel.textContent = options.cancelText;
+                cancel.addEventListener("click", function() { done(false); });
+                actions.appendChild(cancel);
+            }
+            const ok = document.createElement("button");
+            ok.type = "button";
+            ok.className = "booking-btn-primary";
+            ok.textContent = options.okText || "知道了";
+            ok.addEventListener("click", function() { done(true); });
+            actions.appendChild(ok);
+            box.append(title, body, actions);
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            document.addEventListener("keydown", onKey);
+            ok.focus();
+        });
+    }
+    window.bookingDialog = showDialog;
+
+    function showPageBanner(kind, message) {
+        const host = document.querySelector(".booking-page") || document.body;
+        let banner = document.getElementById("booking-result-banner");
+        if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "booking-result-banner";
+            banner.setAttribute("role", "status");
+            host.insertBefore(banner, host.firstChild);
+        }
+        banner.className = "booking-alert booking-result booking-result--" + kind;
+        banner.textContent = message;
+        banner.hidden = false;
+        banner.scrollIntoView({block: "start", behavior: "smooth"});
+    }
+
     function showValidationMessage(message) {
         const modalError = document.getElementById("booking-modal-error");
         if (modalError) {
@@ -84,6 +144,22 @@
                 if (value > 0) check.checked = true;
                 else if (!input.value || value <= 0) check.checked = false;
                 validateRow(row);
+            });
+
+            // 數量超過剩餘：彈窗告知還能借幾個，並自動改成剩餘數量
+            input.addEventListener("change", function() {
+                const remaining = parseInt(row.dataset.remaining || row.dataset.total || "0", 10);
+                const value = Number(input.value || "0");
+                if (!Number.isInteger(value) || value <= remaining) return;
+                const nameEl = row.querySelector(".equipment-name");
+                const name = nameEl ? nameEl.textContent.trim() : "設備";
+                const message = remaining > 0
+                    ? "「" + name + "」在這個時段只剩 " + remaining + " 個可以借用，已幫你改成 " + remaining + " 個。"
+                    : "「" + name + "」在這個時段已經全部借出，沒有剩餘可借。";
+                input.value = String(remaining);
+                check.checked = remaining > 0;
+                validateRow(row);
+                showDialog({title: "超過可借數量", message: message});
             });
             validateRow(row);
         });
@@ -252,24 +328,46 @@
                 errorBox.hidden = true;
                 errorBox.textContent = "";
                 if (submitButton) submitButton.disabled = true;
-                try {
+
+                async function send(force) {
+                    const body = new FormData(form);
+                    if (force) body.set("force", "1");
                     const response = await fetch(form.action, {
                         method: "POST",
-                        body: new FormData(form),
+                        body: body,
                         headers: {"X-Requested-With": "XMLHttpRequest"},
                     });
                     const result = await response.json().catch(() => ({}));
+                    return {response, result};
+                }
+
+                try {
+                    let {response, result} = await send(false);
+                    if (response.status === 409 && result.conflict) {
+                        // 該時段已有借用：彈窗詢問是否仍要申請
+                        const proceed = await showDialog({
+                            title: "這個時段已經有借用了",
+                            message: result.error,
+                            okText: "仍要申請",
+                            cancelText: "取消",
+                        });
+                        if (!proceed) return;
+                        ({response, result} = await send(true));
+                    }
                     if (!response.ok) {
                         const detail = Array.isArray(result.detail) ? result.detail.map(item => item.msg).join("、") : result.detail;
-                        errorBox.textContent = result.error || detail || "送出失敗，請檢查資料後再試一次。";
+                        const message = result.error || detail || "送出失敗，請檢查資料後再試一次。";
+                        errorBox.textContent = message;
                         errorBox.hidden = false;
-                        errorBox.scrollIntoView({block: "nearest"});
+                        // 失敗結果也顯示在頁面上方，關掉視窗後仍看得到
+                        showPageBanner("error", "借用失敗：" + message);
                         return;
                     }
                     window.location.assign(result.redirect_url);
                 } catch (_error) {
                     errorBox.textContent = "目前無法送出，請確認網路連線後再試一次。";
                     errorBox.hidden = false;
+                    showPageBanner("error", "借用失敗：目前無法送出，請確認網路連線後再試一次。");
                 } finally {
                     if (submitButton) submitButton.disabled = false;
                 }
