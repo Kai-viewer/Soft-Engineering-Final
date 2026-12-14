@@ -25,12 +25,15 @@
   <p class="schedule-empty">這週沒有課程。</p>
 {% endif %}
 <div class="schedule-scroll" role="region" aria-label="七日課程時間表，可水平捲動" tabindex="0">
-  <div class="schedule-grid" style="--hours: {{ last_hour - first_hour }}" data-first-hour="{{ first_hour }}" data-last-hour="{{ last_hour }}" data-today="{{ today }}"{% if user.role == 'admin' %} data-schedule-grid data-csrf="{{ request.state.csrf_token }}"{% endif %}>
-    <div class="schedule-time-axis" aria-hidden="true">
+  <div class="schedule-grid" style="--minutes: {{ last_minute - first_minute }}" data-first-minute="{{ first_minute }}" data-last-minute="{{ last_minute }}" data-today="{{ today }}"{% if user.role == 'admin' %} data-schedule-grid data-csrf="{{ request.state.csrf_token }}"{% endif %}>
+    <div class="schedule-time-axis">
       <div class="schedule-day-heading">時間</div>
-      <div class="schedule-hours">
-        {% for hour in range(first_hour, last_hour) %}
-          <div>{{ '%02d:00'|format(hour) }}</div>
+      <div class="schedule-day-track">
+        {% for code, start, end in periods %}
+          <div class="schedule-period" data-period-start="{{ start }}"
+               style="--start: {{ start - first_minute }}; --length: {{ end - start }}">
+            <strong>{{ code }}</strong> {{ clock(start) }} – {{ clock(end) }}
+          </div>
         {% endfor %}
       </div>
     </div>
@@ -38,22 +41,27 @@
       <section class="schedule-day{% if day == today %} schedule-today{% endif %}" aria-label="{{ day }} {{ weekday }}">
         <h3 class="schedule-day-heading">{{ weekday }} <time datetime="{{ day }}">{{ day.strftime('%m/%d') }}</time></h3>
         <div class="schedule-day-track" data-day="{{ day }}">
+          {% for code, start, end in periods %}
+            <div class="schedule-period" aria-hidden="true"
+                 style="--start: {{ start - first_minute }}; --length: {{ end - start }}"></div>
+          {% endfor %}
           {% for event in events %}
             {% set course = event.course %}
+            {% set count = period_count(course.starts_at, course.ends_at) if user.role == 'admin' else 0 %}
             {% set editable = user.role == 'admin' or user.id == course.teacher_id %}
             {% set label %}{{ course.title }}，{{ course.starts_at|local_time }} 至 {{ course.ends_at|local_time }}，{{ event.room }}，{{ event.teacher }}，{{ statuses[course.status] }}{% endset %}
             <article class="schedule-event schedule-{{ course.status }}{% if request.query_params.get('focus') == course.id|string %} schedule-flash{% endif %}"
-              style="--start: {{ event.start_minute - first_hour * 60 }}; --length: {{ event.end_minute - event.start_minute }}; --lane: {{ event.lane }}; --lanes: {{ event.lanes }}; --i: {{ loop.index0 }}"
-              title="{{ label }}"{% if user.role == 'admin' %}
+              style="--start: {{ event.start_minute - first_minute }}; --length: {{ event.end_minute - event.start_minute }}; --lane: {{ event.lane }}; --lanes: {{ event.lanes }}; --i: {{ loop.index0 }}"
+              title="{{ label }}"{% if count %}
               draggable="true" data-course-id="{{ course.id }}" data-original-start="{{ local_value(course.starts_at) }}"
               data-original-end="{{ local_value(course.ends_at) }}" data-start-minute="{{ event.start_minute }}"
-              data-segment-offset="{{ event.segment_offset }}"{% endif %}>
+              data-period-count="{{ count }}"{% endif %}>
               {% if editable %}
                 <a href="/scheduling/courses/{{ course.id }}/edit" draggable="false" aria-label="編輯 {{ label }}"><strong>{{ course.title }}</strong></a>
               {% else %}
                 <strong>{{ course.title }}</strong>
               {% endif %}
-              <span>{{ '%02d:%02d'|format(event.start_minute|int // 60, event.start_minute|int % 60) }} · {{ event.room }}</span>
+              <span>{{ clock(event.start_minute|int) }} – {{ clock(event.end_minute|int) }} · {{ event.room }}</span>
               <span>{{ event.teacher }} · {{ statuses[course.status] }}</span>
             </article>
           {% endfor %}

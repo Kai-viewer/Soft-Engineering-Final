@@ -12,7 +12,8 @@ from app.accounts.router import ActiveSession, OptionalUser, require_role
 from app.core.db import Db
 from app.core.web import TAIPEI, templates
 from app.scheduling.calendar import (
-    STATUSES, conflicts_query, course_rows, day_start, local_datetime, local_value, week_layout,
+    PERIODS, STATUSES, clock, conflicts_query, course_rows, day_start, local_datetime, local_value,
+    moved_end, period_count, week_layout,
 )
 from app.scheduling.models import Course
 from app.spaces.models import Room
@@ -85,13 +86,13 @@ def week_page(request: Request, db: Db, user: OptionalUser, week: date | None = 
         Course.starts_at < day_start(next_week).astimezone(timezone.utc),
         Course.ends_at > day_start(monday).astimezone(timezone.utc),
     )).all()
-    days, first_hour, last_hour = week_layout(monday, rows)
+    days, first_minute, last_minute = week_layout(monday, rows)
     return templates.TemplateResponse(request, "scheduling/week.html", {
-        "days": days, "has_events": bool(rows), "first_hour": first_hour, "last_hour": last_hour,
+        "days": days, "has_events": bool(rows), "first_minute": first_minute, "last_minute": last_minute,
+        "periods": PERIODS, "clock": clock, "period_count": period_count,
         "monday": monday, "sunday": next_week - timedelta(days=1), "today": today,
         "previous": monday - timedelta(days=7), "next_week": next_week,
         "statuses": STATUSES, "local_value": local_value,
-        "local_datetime": local_datetime,
     })
 
 
@@ -141,7 +142,8 @@ def render_form(request: Request, db: Db, user: User, course: Course | None = No
             )
         else:
             day = datetime.now(TAIPEI).date().isoformat()
-            fields = CourseForm(starts_at=f"{day}T09:00", ends_at=f"{day}T10:00")
+            _, start, end = PERIODS[3]
+            fields = CourseForm(starts_at=f"{day}T{clock(start)}", ends_at=f"{day}T{clock(end)}")
     return templates.TemplateResponse(request, "scheduling/form.html", {
         "course": course, "fields": fields, "teachers": teachers, "statuses": STATUSES,
         "rooms": db.scalars(rooms.order_by(Room.code)).all(), "error": error,
@@ -168,6 +170,12 @@ def save_course(request: Request, db: Db, user: User, fields: CourseForm, course
         return render_form(request, db, user, course, fields, "請輸入有效的開課與下課日期時間。")
     if end <= start:
         return render_form(request, db, user, course, fields, "下課時間必須晚於開課時間。")
+
+    same_times = course is not None and (start, end) == (
+        local_datetime(course.starts_at), local_datetime(course.ends_at)
+    )
+    if not same_times and not period_count(start, end):
+        return render_form(request, db, user, course, fields, "請選擇同一天的節次上課與下課時間。")
 
     room_id = selected_id(fields.room_id)
     room = db.get(Room, room_id) if room_id else None
@@ -232,22 +240,21 @@ def move_course(db: Db, user: Admin, login: ActiveSession, course_id: int, chang
                 x_csrf_token: Annotated[str, Header()] = ""):
     checked_csrf(login, x_csrf_token)
     course = owned_course(db, user, course_id)
-    try:
-        next_start = form_datetime(change.starts_at.isoformat())
-        duration = (local_datetime(course.ends_at).astimezone(timezone.utc)
-                    - local_datetime(course.starts_at).astimezone(timezone.utc))
-        next_end = next_start + duration
-    except (ValueError, OverflowError):
-        raise HTTPException(422, "移動後的時間超出可用範圍") from None
-    if not 1900 <= next_end.year <= 9998:
-        raise HTTPException(422, "移動後的時間超出可用範圍")
-
     # Compare the times in the same statement as the update so two simultaneous
     # moves cannot silently overwrite one another.
     if (change.original_start.isoformat(), change.original_end.isoformat()) != (
         local_value(course.starts_at), local_value(course.ends_at)
     ):
         raise HTTPException(409, "課程時間已變更，請重新整理週曆")
+    try:
+        next_start = form_datetime(change.starts_at.isoformat())
+    except ValueError:
+        raise HTTPException(422, "移動後的時間超出可用範圍") from None
+    count = period_count(course.starts_at, course.ends_at)
+    next_end = moved_end(next_start, count)
+    if next_end is None:
+        raise HTTPException(422, "請選擇能容納所有節次的上課時間；舊時段可在編輯課程中調整。")
+    next_end = next_end.astimezone(timezone.utc)
     if course.status == "confirmed":
         lock_room(db, course.room_id)
         if has_active_booking(db, course.room_id, next_start, next_end):

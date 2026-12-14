@@ -70,7 +70,8 @@ def seed(engine, password: str) -> None:
             )
         if db.scalar(select(Course.id).where(Course.teacher_id == teacher.id).limit(1)) is None:
             db.add(Course(title="軟體工程", room_id=room.id, teacher_id=teacher.id,
-                          starts_at=start + timedelta(hours=2), ends_at=end + timedelta(hours=2)))
+                          starts_at=start + timedelta(hours=2, minutes=10),
+                          ends_at=end + timedelta(hours=2)))
 
 
 def main() -> None:

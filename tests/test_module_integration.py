@@ -64,7 +64,7 @@ def test_confirmed_courses_and_bookings_cannot_claim_the_same_time(starter):
     _, admin = login(client, "admin")
     course = {
         "title": "三模組整合驗收", "teacher_id": teacher["id"], "room_id": room_id,
-        "starts_at": f"{day}T09:00", "ends_at": f"{day}T10:00", "status": "confirmed",
+        "starts_at": f"{day}T09:10", "ends_at": f"{day}T10:00", "status": "confirmed",
         "csrf_token": admin["csrf_token"],
     }
     response = client.post("/scheduling/courses", data=course, follow_redirects=False)
@@ -85,13 +85,13 @@ def test_confirmed_courses_and_bookings_cannot_claim_the_same_time(starter):
     _, admin = login(client, "admin")
     course["csrf_token"] = admin["csrf_token"]
     blocked = client.post("/scheduling/courses", data={
-        **course, "starts_at": f"{day}T10:15", "ends_at": f"{day}T11:15",
+        **course, "starts_at": f"{day}T10:10", "ends_at": f"{day}T11:00",
     })
     assert blocked.status_code == 409
     assert "借用" in blocked.text
     pending = {
         **course, "title": "教室時段志願", "status": "requested",
-        "starts_at": f"{day}T10:15", "ends_at": f"{day}T11:15",
+        "starts_at": f"{day}T10:10", "ends_at": f"{day}T11:00",
     }
     assert client.post("/scheduling/courses", data=pending, follow_redirects=False).status_code == 303
     with Session(engine) as db:
@@ -101,7 +101,7 @@ def test_confirmed_courses_and_bookings_cannot_claim_the_same_time(starter):
     response = client.post(f"/scheduling/courses/{pending_id}", data={**pending, "status": "confirmed"})
     assert response.status_code == 409
     response = client.post(f"/scheduling/courses/{course_id}/move", json={
-        "starts_at": f"{day}T10:00", "original_start": f"{day}T09:00",
+        "starts_at": f"{day}T10:10", "original_start": f"{day}T09:10",
         "original_end": f"{day}T10:00",
     }, headers={"X-CSRF-Token": admin["csrf_token"]})
     assert response.status_code == 409
