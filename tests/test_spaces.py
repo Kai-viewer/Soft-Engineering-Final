@@ -96,8 +96,9 @@ def test_room_detail_floor_plan_and_static_files(spaces):
     assert "登入後預約" in detail.text and "360° 全景照片" not in detail.text
     assert 'class="pulse"' in detail.text
     # 沒有自己全景照的教室：先看平面圖位置，再看管院 360° 總覽（待開發）
-    assert 'id="panorama"' in detail.text and "管院 360° 總覽" in detail.text and "待開發" in detail.text
-    assert detail.text.index("在平面圖上的位置") < detail.text.index("管院 360° 總覽")
+    title = f"{room['code']} {room['alias']}" if room.get("alias") else room["code"]
+    assert 'id="panorama"' in detail.text and f"{title} 360° 總覽" in detail.text and "待開發" in detail.text
+    assert detail.text.index("在平面圖上的位置") < detail.text.index(f"{title} 360° 總覽")
 
     overview = client.get("/rooms")
     assert "管院 360° 總覽" in overview.text and "待開發" in overview.text

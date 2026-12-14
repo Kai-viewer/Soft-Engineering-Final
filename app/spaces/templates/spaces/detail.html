@@ -80,6 +80,7 @@
   <p class="small">拖曳旋轉視角、滾輪縮放，左上角可全螢幕。</p>
 </section>
 {% else %}
+{% set pano_name = room.code ~ (" " ~ room.alias if room.alias else "") %}
 {% include "spaces/_overview_pano.html" %}
 {% endif %}
 
