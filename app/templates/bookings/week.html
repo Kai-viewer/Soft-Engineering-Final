@@ -93,7 +93,7 @@
                 <span class="week-date-range">
                     {{ short_date(week_start) }} ～ {{ short_date(week_end) }}
                 </span>
-                <span class="week-timezone-note">台北時間 · 開放 08:00–17:00</span>
+                <span class="week-timezone-note">台北時間 · 依上課節次借用 08:10–17:20</span>
             </div>
 
             <div class="week-nav-group">
@@ -152,7 +152,7 @@
                     <div
                         class="time-label
                         {% if hour == 8 %}first-time-label
-                        {% elif hour == 17 %}last-time-label
+                        {% elif hour == 18 %}last-time-label
                         {% endif %}"
                         style="top: {{ (hour - 8) * 60 }}px;"
                     >
@@ -318,31 +318,27 @@
 
                     <div class="modal-field">
                         <label for="start-time">開始時間</label>
-                        <input
-                            type="time"
-                            id="start-time"
-                            name="start_time"
-                            min="08:00"
-                            max="17:00"
-                            required
-                        >
+                        <select id="start-time" name="start_time" required>
+                            <option value="">請選擇</option>
+                            {% for code, start, end in bookable_periods %}
+                            <option value="{{ start }}">第 {{ code }} 節　{{ start }}</option>
+                            {% endfor %}
+                        </select>
                     </div>
 
                     <div class="modal-field">
                         <label for="end-time">結束時間</label>
-                        <input
-                            type="time"
-                            id="end-time"
-                            name="end_time"
-                            min="08:00"
-                            max="17:00"
-                            required
-                        >
+                        <select id="end-time" name="end_time" required>
+                            <option value="">請選擇</option>
+                            {% for code, start, end in bookable_periods %}
+                            <option value="{{ end }}">第 {{ code }} 節　{{ end }}</option>
+                            {% endfor %}
+                        </select>
                     </div>
                 </div>
 
                 <p class="modal-hint">
-                    開放借用時間為每日 08:00～17:00。
+                    借用時間依暨大上課節次計算：上午 a～d（08:10～12:00）、中午 z（12:10～13:00）、下午 e～h（13:30～17:20）。
                 </p>
             </div>
 

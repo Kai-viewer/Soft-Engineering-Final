@@ -473,7 +473,7 @@
 .calendar-grid {
     display: grid;
     grid-template-columns: 72px repeat(7, minmax(112px, 1fr));
-    grid-template-rows: 56px 540px;
+    grid-template-rows: 56px 600px;
     min-width: 860px;
     font-variant-numeric: tabular-nums;
 }
@@ -502,7 +502,7 @@
 .calendar-day-header.is-today .day-date { color: var(--bk-primary); font-weight: 700; }
 .calendar-time-axis, .calendar-day-column {
     position: relative;
-    height: 540px;
+    height: 600px;
     border-right: 1px solid var(--bk-line-soft);
     background: var(--bk-surface);
 }

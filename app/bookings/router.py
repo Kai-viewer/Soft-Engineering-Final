@@ -13,6 +13,7 @@ from app.accounts.router import CurrentUser, require_role
 from app.bookings.models import ACTIVE_BOOKING_STATUSES, Booking, BookingItem, Equipment
 from app.core.db import Db
 from app.core.web import TAIPEI, templates
+from app.scheduling.calendar import PERIODS, clock
 from app.spaces.models import Room
 from app.spaces.occupancy import confirmed_courses, has_active_booking, lock_room
 
@@ -32,6 +33,12 @@ ADMIN_NOTICES = {
 }
 
 # 管理頁排序：待審核 → 尚未歸還 → 借用中 → 待領用 → 其他紀錄
+# 借用時間與暨大上課節次一致（a~d 上午、z 中午、e~h 下午），只能以節次為單位借用
+BOOKABLE_PERIODS = tuple(period for period in PERIODS if period[0] in "abcdzefgh")
+PERIOD_STARTS = {clock(start) for _, start, _ in BOOKABLE_PERIODS}
+PERIOD_ENDS = {clock(end) for _, _, end in BOOKABLE_PERIODS}
+OPENING_HOUR, CLOSING_HOUR = 8, 18
+
 ADMIN_PRIORITY = {"pending": 0, "overdue": 1, "checked-out": 2, "approved": 3}
 
 
@@ -777,8 +784,8 @@ def booking_week(
 
     for day in calendar_days:
         day_start = datetime.combine(day, time.min, tzinfo=TAIPEI)
-        opening_time = day_start.replace(hour=8)
-        closing_time = day_start.replace(hour=17)
+        opening_time = day_start.replace(hour=OPENING_HOUR)
+        closing_time = day_start.replace(hour=CLOSING_HOUR)
 
         day_bookings = []
         for booking in bookings:
@@ -848,7 +855,8 @@ def booking_week(
             "calendar_days": calendar_days,
             "calendar_columns": calendar_columns,
             "is_admin": is_admin,
-            "hour_marks": range(8, 18),
+            "hour_marks": range(OPENING_HOUR, CLOSING_HOUR + 1),
+            "bookable_periods": [(code, clock(start), clock(end)) for code, start, end in BOOKABLE_PERIODS],
             "previous_week": week_start - timedelta(days=7),
             "next_week": week_start + timedelta(days=7),
             "current_week": today - timedelta(days=today.weekday()),
@@ -925,8 +933,8 @@ async def booking_apply(
         return fail("不能申請今日以前的日期")
     if start_time >= end_time:
         return fail("結束時間必須晚於開始時間")
-    if start_time < time(8, 0) or end_time > time(17, 0):
-        return fail("不在開放借用時間內（08:00～17:00）")
+    if start_time.strftime("%H:%M") not in PERIOD_STARTS or end_time.strftime("%H:%M") not in PERIOD_ENDS:
+        return fail("請依上課節次選擇借用時間（08:10～17:20）")
     if not purpose.strip():
         return fail("請填寫借用用途")
 
