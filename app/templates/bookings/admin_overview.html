@@ -322,6 +322,16 @@
             </div>
             {% endif %}
 
+            <form method="post" action="/bookings/admin/{{ booking.id }}/delete" class="admin-delete-form"
+                  onsubmit="return confirm('確定要刪除這筆借用紀錄嗎？刪除後無法復原。');">
+                <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
+                <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                <input type="hidden" name="room_filter" value="{{ room_q }}">
+                <input type="hidden" name="week_filter" value="{{ week_q }}">
+                <input type="hidden" name="q_filter" value="{{ q_val }}">
+                <button type="submit" class="admin-delete-link">刪除借用紀錄</button>
+            </form>
+
         </article>
         {% endfor %}
     </div>
