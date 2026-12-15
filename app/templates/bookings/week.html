@@ -38,7 +38,7 @@
          class="booking-alert booking-result booking-result--success">{% if submitted %}{% if auto_approved %}借用成功：借用登記已直接通過，可直接進行領用作業。{% elif conflict_submitted %}申請已送出，但這個時段已有其他借用，已列入管理員的衝突名單，請等待管理員決定。{% else %}申請成功：已送出，請等待管理員審核。{% endif %}{% endif %}</div>
 
     <section class="equipment-overview" aria-labelledby="equipment-overview-title">
-        <h2 id="equipment-overview-title">可借用設備總覽 <small>目前剩餘 / 總數；選好時段後，申請表會顯示該時段的剩餘數量</small></h2>
+        <h2 id="equipment-overview-title">本週設備預約總覽 <small>尖峰時段剩餘 / 總數；申請送出後會立即更新</small></h2>
         <ul class="equipment-overview-list">
             {% for item in equipment_overview %}
             <li class="{% if item.remaining_quantity == 0 %}is-empty{% elif item.remaining_quantity <= 5 %}is-low{% endif %}">
