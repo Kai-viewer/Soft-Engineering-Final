@@ -234,18 +234,30 @@ def save_course(request: Request, db: Db, user: User, fields: CourseForm, course
         (start + timedelta(weeks=week), end + timedelta(weeks=week)) for week in range(repeats)
     ]
 
-    if status == "confirmed":
-        room = lock_room(db, room.id)
-        if room is None or (not room.active and (course is None or room.id != course.room_id)):
-            return render_form(request, db, user, course, fields, "請選擇可使用的教室。")
-        clashes = [
-            f"{local_datetime(first):%m/%d}（週{WEEKDAY_NAMES[local_datetime(first).weekday()]}）"
-            f"{local_datetime(first):%H:%M}～{local_datetime(last):%H:%M}"
-            for first, last in occurrences if has_active_booking(db, room.id, first, last)
-        ]
-        if clashes and fields.force != "1":
-            # 已有借用：回到表單並彈窗詢問；選擇「仍然借用」後帶 force=1 重新送出，衝突會列入衝突名單
-            return render_form(request, db, user, course, fields, conflict_dates=clashes)
+    room = lock_room(db, room.id)
+    if room is None or (not room.active and (course is None or room.id != course.room_id)):
+        return render_form(request, db, user, course, fields, "請選擇可使用的教室。")
+    # 新增/編輯課程都檢查同教室的課程重疊，待確認課程也要提示後申請者。
+    clashes = []
+    for first, last in occurrences:
+        overlapping_course = select(Course.id).where(
+            Course.room_id == room.id,
+            Course.starts_at < last,
+            Course.ends_at > first,
+        )
+        if course is not None:
+            overlapping_course = overlapping_course.where(Course.id != course.id)
+        has_course_conflict = db.scalar(overlapping_course.limit(1)) is not None
+        has_booking_conflict = status == "confirmed" and has_active_booking(
+            db, room.id, first, last
+        )
+        if has_course_conflict or has_booking_conflict:
+            clashes.append(
+                f"{local_datetime(first):%m/%d}（週{WEEKDAY_NAMES[local_datetime(first).weekday()]}）"
+                f"{local_datetime(first):%H:%M}～{local_datetime(last):%H:%M}"
+            )
+    if clashes and fields.force != "1":
+        return render_form(request, db, user, course, fields, conflict_dates=clashes)
 
     if course is not None:
         course.title, course.room_id, course.teacher_id = title, room.id, teacher_id
@@ -300,12 +312,36 @@ def update_course(request: Request, db: Db, user: Editor, login: ActiveSession, 
     return save_course(request, db, user, fields, owned_course(db, user, course_id))
 
 
+@router.post("/courses/{course_id}/status")
+def update_conflict_course_status(
+    db: Db,
+    user: Admin,
+    login: ActiveSession,
+    course_id: int,
+    status: Annotated[str, Form()],
+    csrf_token: CsrfToken,
+):
+    checked_csrf(login, csrf_token)
+    if status not in STATUSES:
+        raise HTTPException(422, "請選擇有效的排課狀態。")
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(404, "找不到課程")
+    course.status = status
+    db.commit()
+    return redirect("/scheduling/conflicts")
+
+
 @router.post("/courses/{course_id}/delete")
-def delete_course(db: Db, user: Editor, login: ActiveSession, course_id: int, csrf_token: CsrfToken = ""):
+def delete_course(
+    db: Db, user: Editor, login: ActiveSession, course_id: int,
+    csrf_token: CsrfToken = "", return_to: Annotated[str, Form()] = "",
+):
     checked_csrf(login, csrf_token)
     db.delete(owned_course(db, user, course_id))
     db.commit()
-    return redirect("/scheduling/courses")
+    return redirect("/scheduling/conflicts" if user.role == "admin" and return_to == "conflicts"
+                    else "/scheduling/courses")
 
 
 def apply_move(db: Db, user: User, course_id: int, change: CourseMove, force: bool) -> tuple[Course, datetime, datetime, bool]:

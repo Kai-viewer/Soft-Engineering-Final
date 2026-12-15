@@ -61,12 +61,12 @@
   {% if conflict_dates %}
     <div class="schedule-dialog-overlay" data-conflict-dialog role="alertdialog" aria-modal="true" aria-labelledby="conflict-title">
       <div class="schedule-dialog">
-        <h3 id="conflict-title">這個時段已經有借用了</h3>
-        <p>以下時段在這間教室已有借用申請或借用紀錄：</p>
+        <h3 id="conflict-title">這個時段已有排課或借用</h3>
+        <p>以下時段在這間教室已有重疊課程或借用紀錄：</p>
         <ul>{% for item in conflict_dates %}<li>{{ item }}</li>{% endfor %}</ul>
-        <p>仍然要排課並借用嗎？確定後仍會建立課程，衝突的借用會列入「借用衝突名單」，由管理員決定通過或不通過。</p>
+        <p>仍要送出課程申請嗎？送出後仍會建立課程，管理員可在「課程排課 ＞ 衝突清單」檢視並處理重疊課程。</p>
         <div class="schedule-actions">
-          <button type="button" data-conflict-force>仍然借用</button>
+          <button type="button" data-conflict-force>仍要送出</button>
           <button type="button" class="secondary" data-conflict-cancel>取消</button>
         </div>
       </div>
