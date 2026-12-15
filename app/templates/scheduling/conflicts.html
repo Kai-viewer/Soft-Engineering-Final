@@ -1,12 +1,25 @@
 {% extends "scheduling/layout.html" %}
 {% block heading %}衝突清單{% if pairs %}<span class="schedule-conflict-count">{{ pairs|length }}</span>{% endif %}{% endblock %}
-{% macro course_cell(course, info) %}
+{% macro course_cell(course, info, csrf_token) %}
   <a href="/scheduling/courses/{{ course.id }}/edit">{{ course.title }}</a>
   <div>{{ course.starts_at|local_time }} 至 {{ course.ends_at|local_time }}</div>
   <div>{{ info[0] }} · {{ info[1] }} {{ info[2] }} · <span class="schedule-badge schedule-badge-{{ course.status }}">{{ statuses[course.status] }}</span></div>
+  <form method="post" action="/scheduling/courses/{{ course.id }}/status" class="schedule-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <select name="status" aria-label="{{ course.title }}排課狀態">
+      {% for key, label in statuses.items() %}<option value="{{ key }}"{% if course.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button type="submit">更新狀態</button>
+  </form>
+  <form method="post" action="/scheduling/courses/{{ course.id }}/delete" onsubmit="return confirm('確定刪除「{{ course.title }}」？');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="return_to" value="conflicts">
+    <button type="submit" class="secondary">刪除課程</button>
+  </form>
 {% endmacro %}
 {% block schedule_content %}
 <p>同一間教室或同一位教師的重疊時段。清單包含待確認及已確認的課程。</p>
+<p>可在此直接調整課程狀態或刪除重複課程；編輯課程名稱、時間或教室請點課程名稱。</p>
 {% if pairs %}
   <div class="schedule-scroll" role="region" aria-label="衝突課程清單" tabindex="0">
     <table class="schedule-table">
@@ -18,8 +31,8 @@
               {% if first.room_id == second.room_id %}<div>同一教室</div>{% endif %}
               {% if first.teacher_id == second.teacher_id %}<div>同一教師</div>{% endif %}
             </th>
-            <td>{{ course_cell(first, details[first.id]) }}</td>
-            <td>{{ course_cell(second, details[second.id]) }}</td>
+            <td>{{ course_cell(first, details[first.id], request.state.csrf_token) }}</td>
+            <td>{{ course_cell(second, details[second.id], request.state.csrf_token) }}</td>
           </tr>
         {% endfor %}
       </tbody>
