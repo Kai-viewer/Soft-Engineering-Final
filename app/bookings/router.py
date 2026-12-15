@@ -149,11 +149,59 @@ def get_equipment_availability(db: Db, starts_at: datetime, ends_at: datetime) -
     return items
 
 
-def equipment_overview(db: Db) -> list[dict]:
-    """共用設備目前（此刻）的總數與剩餘數量；鑰匙隨教室提供，不列入。"""
-    now = datetime.now(timezone.utc)
-    items = get_equipment_availability(db, now, now + timedelta(minutes=1))
-    return [item for item in items if not item["mandatory"]]
+def equipment_overview(db: Db, starts_at: datetime, ends_at: datetime) -> list[dict]:
+    """顯示所選期間內尖峰同時預約量與可用量；不重複計算不同時段的借用。"""
+    def as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    starts_at = as_utc(starts_at)
+    ends_at = as_utc(ends_at)
+    equipment_list = db.scalars(
+        select(Equipment).where(Equipment.code != KEY_EQUIPMENT_CODE).order_by(Equipment.id)
+    ).all()
+    reserved_rows = db.execute(
+        select(BookingItem.equipment_id, Booking.starts_at, Booking.ends_at, BookingItem.quantity)
+        .join(Booking, BookingItem.booking_id == Booking.id)
+        .where(
+            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+            Booking.starts_at < ends_at,
+            Booking.ends_at > starts_at,
+            BookingItem.equipment_id.in_([equipment.id for equipment in equipment_list]),
+        )
+    ).all()
+
+    events_by_equipment: dict[int, list[tuple[datetime, int]]] = {}
+    for equipment_id, booking_start, booking_end, quantity in reserved_rows:
+        booking_start = as_utc(booking_start)
+        booking_end = as_utc(booking_end)
+        events = events_by_equipment.setdefault(equipment_id, [])
+        events.append((max(booking_start, starts_at), int(quantity)))
+        events.append((min(booking_end, ends_at), -int(quantity)))
+
+    peak_by_equipment: dict[int, int] = {}
+    for equipment_id, events in events_by_equipment.items():
+        # 同一時間先處理歸還（負數），讓首尾相接的借用不被視為重疊。
+        current = peak = 0
+        for _at, delta in sorted(events, key=lambda event: (event[0], event[1])):
+            current += delta
+            peak = max(peak, current)
+        peak_by_equipment[equipment_id] = peak
+
+    return [
+        {
+            "id": equipment.id,
+            "code": equipment.code,
+            "name": equipment.name,
+            "total_quantity": equipment.total_quantity,
+            "reserved_quantity": peak_by_equipment.get(equipment.id, 0),
+            "remaining_quantity": max(
+                0, equipment.total_quantity - peak_by_equipment.get(equipment.id, 0)
+            ),
+        }
+        for equipment in equipment_list
+    ]
 
 
 def overlapping_bookings(db: Db, room_id: int, starts_at: datetime, ends_at: datetime,
@@ -404,6 +452,8 @@ def render_admin_overview(
         for booking, room, applicant, reviewer, equipment_names, display_status, status_slug in filtered_results
     ]
 
+    _, _, _, inventory_start, inventory_end = parse_week_bounds(selected_week)
+
     return templates.TemplateResponse(
         request,
         "bookings/admin_overview.html",
@@ -411,7 +461,7 @@ def render_admin_overview(
             "user": user,
             "rooms": rooms,
             "shared_equipment": shared_equipment,
-            "equipment_overview": equipment_overview(db),
+            "equipment_overview": equipment_overview(db, inventory_start, inventory_end),
             "booking_rows": booking_rows,
             "counts": counts,
             "pending_count": pending_booking_count(db, user),
@@ -922,7 +972,7 @@ def booking_week(
             "user": user,
             "equipment_list": equipment_list,
             "key_code": KEY_EQUIPMENT_CODE,
-            "equipment_overview": equipment_overview(db),
+            "equipment_overview": equipment_overview(db, week_start_utc, week_end_utc),
             "today": today,
             "week_start": week_start,
             "week_end": week_end - timedelta(days=1),
